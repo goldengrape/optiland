@@ -23,7 +23,9 @@ Direct final-image propagation constructs a target plane through the historical
 endpoint obtained from ``last_surface.thickness``. Homogeneous propagation
 therefore preserves the historical update ``position += thickness * direction``,
 while position-dependent propagation can decrease its remaining distance to a
-bounded exit geometry.
+bounded exit geometry. The fixed-distance target is a private compatibility
+adapter, not a general public image-surface geometry. Non-finite thickness is
+rejected before the ray state is changed.
 
 ``HomogeneousPropagation`` follows the straight ray to the exit geometry. It
 adds the refractive index multiplied by physical geometric path length to
@@ -42,9 +44,12 @@ Position-aware material indices
 ``BaseMaterial.index_at(wavelength, x, y, z)`` is the boundary-index lookup.
 The default implementation returns ``n(wavelength)``, so ordinary materials
 keep their existing behavior. A spatial material overrides this method and
-may also provide an analytic gradient for its propagation model. Direct ``index_at`` calls use the material global millimeter coordinates.
-Surface interactions use a geometry-aware lookup that transforms local surface
-coordinates into that global frame before evaluating a spatial profile.
+may also provide an analytic gradient for its propagation model. The coordinate
+meaning of a direct ``index_at`` call is defined by the material; the base
+implementation does not perform a coordinate transform. Surface interactions
+use ``index_at_geometry`` when a material needs to map surface-local positions
+into its profile frame. ``GradientMaterial`` defines that profile frame as the
+global millimeter coordinate system.
 
 Gradient 3 material
 -------------------
@@ -101,7 +106,11 @@ stop the other rays in the batch.
 
 The default ``k0`` is zero. If a nonzero constant ``k0`` is supplied, the
 solver applies the same extinction law over the geometric arc length of the
-ray. The optical path is still integrated separately through ``n``.
+ray. The optical path is still integrated separately through ``n``. The
+propagation model is the single runtime owner of ``step_size``, ``max_steps``,
+and ``surface_tolerance``; the material exposes read-only views of those
+values. Nested propagation settings are authoritative during deserialization,
+while legacy top-level settings are read only as a compatibility fallback.
 
 Coordinate and validity constraints
 -----------------------------------
@@ -119,11 +128,15 @@ Torch execution currently supports forward evaluation; material coefficients,
 step settings, and image-plane thickness are converted to scalar control
 values and are not differentiable parameters.
 
-Gradient 3 propagation does not support paraxial tracing. It also does not
-support an exit that cannot be reached within ``max_steps``. A failed ray has
-zero intensity and ``NaN`` position, direction, and OPD; other rays continue.
-Invalid constructor parameters raise ``TypeError`` or ``ValueError`` with the
-parameter name in the message.
+Gradient 3 propagation does not support paraxial tracing. Batches containing
+a non-positive local ``N`` are rejected before ray state is modified. An exit that
+cannot be reached within ``max_steps`` is a per-ray failure. A successful exit
+must satisfy the declared geometric residual tolerance; an unresolved event is
+also a per-ray failure. A failed ray has zero intensity and ``NaN`` position,
+direction, and OPD; other rays continue. Invalid wavelengths, initial OPD,
+local index, gradients, extinction, final direction, or attenuation cannot
+produce a successful ray. Invalid constructor parameters raise ``TypeError`` or
+``ValueError`` with the parameter name in the message.
 
 Performance baseline
 --------------------

@@ -74,3 +74,17 @@ def test_position_aware_boundary_index_changes_refraction(set_test_backend):
     traced = surface.trace(rays)
 
     assert abs(float(be.to_numpy(traced.L[0] - traced.L[1]))) > 1e-6
+
+
+
+def test_default_geometry_lookup_preserves_supplied_material_coordinates(
+    set_test_backend,
+):
+    """Base lookup does not silently transform a custom material's coordinates."""
+    material = PositionAwareMaterial(n=1.5)
+    geometry = Plane(CoordinateSystem(x=3.0))
+    value = material.index_at_geometry(
+        be.array([0.55]), be.array([0.0]), be.array([0.0]), be.array([0.0]), geometry
+    )
+
+    assert_allclose(value, [1.5])

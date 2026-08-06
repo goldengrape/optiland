@@ -92,6 +92,9 @@ class GRINPropagation(BasePropagationModel):
             & be.isfinite(rays.N)
             & be.isfinite(norm)
             & (norm > 0)
+            & be.isfinite(rays.w)
+            & (rays.w > 0)
+            & be.isfinite(rays.opd)
         )
         direction_x = rays.L / be.where(norm > 0, norm, be.ones_like(norm))
         direction_y = rays.M / be.where(norm > 0, norm, be.ones_like(norm))
@@ -198,21 +201,41 @@ class GRINPropagation(BasePropagationModel):
 
         failed = failed | active
         final_index = self.material.index_at_geometry(rays.w, x, y, z, exit_geometry)
-        final_valid = be.isfinite(final_index) & (final_index > 0)
+        final_valid = (
+            be.isfinite(final_index)
+            & (final_index > 0)
+            & be.isfinite(optical_path)
+            & be.isfinite(rays.w)
+            & (rays.w > 0)
+        )
         failed = failed | (~failed & ~final_valid)
         safe_final_index = be.where(final_valid, final_index, be.ones_like(final_index))
         direction_l = px / safe_final_index
         direction_m = py / safe_final_index
         direction_n = pz / safe_final_index
         direction_norm = be.sqrt(direction_l**2 + direction_m**2 + direction_n**2)
+        direction_valid = be.isfinite(direction_norm) & (direction_norm > 0)
         safe_direction_norm = be.where(
-            direction_norm > 0, direction_norm, be.ones_like(direction_norm)
+            direction_valid, direction_norm, be.ones_like(direction_norm)
         )
-        safe_wavelength = be.where(rays.w > 0, rays.w, be.ones_like(rays.w))
+        wavelength_valid = be.isfinite(rays.w) & (rays.w > 0)
+        safe_wavelength = be.where(wavelength_valid, rays.w, be.ones_like(rays.w))
         extinction = self.material.k(rays.w)
-        attenuation = be.exp(
-            -4 * be.pi * extinction * geometric_path * 1e3 / safe_wavelength
+        extinction_valid = be.isfinite(extinction) & (extinction >= 0)
+        safe_extinction = be.where(
+            extinction_valid, extinction, be.zeros_like(extinction)
         )
+        attenuation = be.exp(
+            -4 * be.pi * safe_extinction * geometric_path * 1e3 / safe_wavelength
+        )
+        final_valid = (
+            final_valid
+            & direction_valid
+            & wavelength_valid
+            & extinction_valid
+            & be.isfinite(attenuation)
+        )
+        failed = failed | be.logical_not(final_valid)
         final_l = direction_l / safe_direction_norm
         final_m = direction_m / safe_direction_norm
         final_n = direction_n / safe_direction_norm
@@ -428,7 +451,17 @@ class GRINPropagation(BasePropagationModel):
             chord_z / safe_length,
         )
         distance = geometry.distance(probe)
-        event_failed = crossing & ~(be.isfinite(distance) & event[7])
+        residual = be.abs(distance - chord_length)
+        event_valid = (
+            be.isfinite(distance)
+            & be.isfinite(chord_length)
+            & (chord_length > 0)
+            & (distance >= -self.surface_tolerance)
+            & (distance <= chord_length + self.surface_tolerance)
+            & (residual <= self.surface_tolerance)
+            & event[7]
+        )
+        event_failed = crossing & ~event_valid
         return (
             event[0],
             event[1],

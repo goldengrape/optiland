@@ -252,9 +252,12 @@ class BaseMaterial(ABC):
 
         Args:
             wavelength: Wavelength in microns.
-            x: Local x-coordinate in millimeters.
-            y: Local y-coordinate in millimeters.
-            z: Local z-coordinate in millimeters.
+            x: Position x-coordinate in millimeters, using the coordinate
+                convention defined by the material implementation.
+            y: Position y-coordinate in millimeters, using the coordinate
+                convention defined by the material implementation.
+            z: Position z-coordinate in millimeters, using the coordinate
+                convention defined by the material implementation.
 
         Returns:
             The refractive index at the requested wavelength and position.
@@ -272,14 +275,18 @@ class BaseMaterial(ABC):
         """Return the refractive index using a geometry-aware position.
 
         The default implementation preserves homogeneous and custom material
-        behavior. Spatially varying materials may override this method when
-        their profile is defined in a stable coordinate frame.
+        behavior by discarding the geometry and forwarding the supplied
+        coordinates to ``index_at``. Spatially varying materials may override
+        this method when their profile is defined in a stable coordinate frame.
 
         Args:
             wavelength: Wavelength in microns.
-            x: Local x-coordinate in millimeters.
-            y: Local y-coordinate in millimeters.
-            z: Local z-coordinate in millimeters.
+            x: Position x-coordinate in millimeters, using the coordinate
+                convention defined by the material implementation.
+            y: Position y-coordinate in millimeters, using the coordinate
+                convention defined by the material implementation.
+            z: Position z-coordinate in millimeters, using the coordinate
+                convention defined by the material implementation.
             geometry: Geometry whose coordinate system contains the position.
 
         Returns:
