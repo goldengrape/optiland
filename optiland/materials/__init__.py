@@ -7,6 +7,7 @@ from __future__ import annotations
 from .abbe import AbbeMaterial, AbbeMaterialE
 from .base import BaseMaterial
 from .catalog import MaterialCatalog
+from .gradient import GradientMaterial
 from .ideal import IdealMaterial
 from .material import Material
 from .material_file import MaterialFile
@@ -30,6 +31,7 @@ __all__ = [
     # From base.py
     "BaseMaterial",
     # From ideal.py
+    "GradientMaterial",
     "IdealMaterial",
     # From material.py
     "Material",
