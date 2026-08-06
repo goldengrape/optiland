@@ -9,6 +9,7 @@ import abc
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from optiland.geometries.base import BaseGeometry
     from optiland.materials.base import BaseMaterial
     from optiland.rays.real_rays import RealRays
 
@@ -17,6 +18,7 @@ class BasePropagationModel(abc.ABC):
     """Abstract base class for all propagation models."""
 
     _registry = {}
+    supports_paraxial = True
 
     def __init_subclass__(cls, **kwargs):
         """Automatically register subclasses in the factory registry."""
@@ -24,14 +26,16 @@ class BasePropagationModel(abc.ABC):
         BasePropagationModel._registry[cls.__name__] = cls
 
     @abc.abstractmethod
-    def propagate(self, rays: RealRays, t: float) -> None:
-        """Propagates rays a distance t through the medium.
+    def propagate(self, rays: RealRays, exit_geometry: BaseGeometry) -> None:
+        """Propagate rays in-place until they reach an exit geometry.
 
-        This method modifies the ray state in-place.
+        The propagation model owns the distance, optical path, and material
+        attenuation calculation. The surface owns only the ordering of
+        propagation, aperture clipping, and surface interaction.
 
         Args:
             rays: The rays object to be propagated.
-            t: The distance to propagate along the z-axis.
+            exit_geometry: The geometry at which propagation terminates.
         """
         raise NotImplementedError
 

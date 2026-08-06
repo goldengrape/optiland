@@ -235,6 +235,12 @@ class Surface(ObserverMixin):
             ParaxialRays: The traced paraxial rays.
 
         """
+        if not self.material_pre.propagation_model.supports_paraxial:
+            raise NotImplementedError(
+                f"Paraxial tracing is not supported by "
+                f"{self.material_pre.propagation_model.__class__.__name__}."
+            )
+
         t = -rays.z
         rays.propagate(t)
         rays = self.interaction_model.interact_paraxial_rays(rays)
@@ -250,9 +256,7 @@ class Surface(ObserverMixin):
             RealRays: The traced real rays.
 
         """
-        t = self.geometry.distance(rays)
-        self.material_pre.propagation_model.propagate(rays, t)
-        rays.opd = rays.opd + be.abs(t * self.material_pre.n(rays.w))
+        self.material_pre.propagation_model.propagate(rays, self.geometry)
         if self.aperture:
             self.aperture.clip(rays)
         rays = self.interaction_model.interact_real_rays(rays)

@@ -11,6 +11,7 @@ from optiland import backend as be
 from optiland.propagation.base import BasePropagationModel
 
 if TYPE_CHECKING:
+    from optiland.geometries.base import BaseGeometry
     from optiland.materials.base import BaseMaterial
     from optiland.rays.real_rays import RealRays
 
@@ -27,16 +28,17 @@ class HomogeneousPropagation(BasePropagationModel):
         """
         self.material = material
 
-    def propagate(self, rays: RealRays, t: float) -> None:
-        """Propagate the rays a distance t.
+    def propagate(self, rays: RealRays, exit_geometry: BaseGeometry) -> None:
+        """Propagate the rays in a straight line to exit_geometry.
 
         This implements straight-line propagation and accounts for material
         absorption (attenuation). The ray's state is modified in-place.
 
         Args:
             rays: The rays object to be propagated.
-            t: The distance to propagate.
+            exit_geometry: The geometry at which propagation terminates.
         """
+        t = exit_geometry.distance(rays)
         rays.x = rays.x + t * rays.L
         rays.y = rays.y + t * rays.M
         rays.z = rays.z + t * rays.N
