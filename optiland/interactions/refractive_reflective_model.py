@@ -45,8 +45,8 @@ class RefractiveReflectiveModel(BaseInteractionModel):
         if self.is_reflective:
             rays.reflect(nx, ny, nz)
         else:
-            n1 = self.material_pre.n(rays.w)
-            n2 = self.material_post.n(rays.w)
+            n1 = self.material_pre.index_at(rays.w, rays.x, rays.y, rays.z)
+            n2 = self.material_post.index_at(rays.w, rays.x, rays.y, rays.z)
             rays.refract(nx, ny, nz, n1, n2)
 
         # Apply coating and BSDF
