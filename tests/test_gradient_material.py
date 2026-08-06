@@ -135,3 +135,24 @@ def test_gradient3_serialization_uses_nested_propagation_settings():
     assert "step_size" not in restored.to_dict()
     assert "max_steps" not in restored.to_dict()
     assert "surface_tolerance" not in restored.to_dict()
+
+
+
+def test_gradient_settings_have_one_runtime_source():
+    """Material settings are read through the propagation model."""
+    material = GradientMaterial(
+        n0=1.5, step_size=0.02, max_steps=77, surface_tolerance=2e-6
+    )
+
+    assert material.step_size == material.propagation_model.step_size == 0.02
+    assert material.max_steps == material.propagation_model.max_steps == 77
+    assert (
+        material.surface_tolerance
+        == material.propagation_model.surface_tolerance
+        == 2e-6
+    )
+
+    material.propagation_model.step_size = 0.03
+    assert material.step_size == 0.03
+    with pytest.raises(AttributeError):
+        material.step_size = 0.04

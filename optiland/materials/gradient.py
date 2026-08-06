@@ -60,8 +60,6 @@ class GradientMaterial(BaseMaterial):
             "nz2": nz2,
             "nz3": nz3,
             "k0": k0,
-            "step_size": step_size,
-            "surface_tolerance": surface_tolerance,
             "z_reference": z_reference,
         }
         for name, value in coefficients.items():
@@ -72,24 +70,29 @@ class GradientMaterial(BaseMaterial):
             raise ValueError("n0 must be positive.")
         if self.k0 < 0:
             raise ValueError("k0 must be non-negative.")
-        if self.step_size <= 0:
-            raise ValueError("step_size must be positive.")
-        if max_steps <= 0 or isinstance(max_steps, bool):
-            raise ValueError("max_steps must be a positive integer.")
-        if int(max_steps) != max_steps:
-            raise ValueError("max_steps must be a positive integer.")
-        if self.surface_tolerance <= 0:
-            raise ValueError("surface_tolerance must be positive.")
-
-        self.max_steps = int(max_steps)
         super().__init__(
             propagation_model=GRINPropagation(
                 material=self,
-                step_size=self.step_size,
-                max_steps=self.max_steps,
-                surface_tolerance=self.surface_tolerance,
+                step_size=step_size,
+                max_steps=max_steps,
+                surface_tolerance=surface_tolerance,
             )
         )
+
+    @property
+    def step_size(self) -> float:
+        """Return the propagation model's fixed RK4 step size."""
+        return self.propagation_model.step_size
+
+    @property
+    def max_steps(self) -> int:
+        """Return the propagation model's maximum step count."""
+        return self.propagation_model.max_steps
+
+    @property
+    def surface_tolerance(self) -> float:
+        """Return the propagation model's exit-surface tolerance."""
+        return self.propagation_model.surface_tolerance
 
     @staticmethod
     def _finite_float(name: str, value: float) -> float:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -161,18 +163,26 @@ def test_gradient_absorption_uses_geometric_path(set_test_backend):
 
 
 def test_gradient_step_size_converges(set_test_backend):
-    """Reducing the fixed step changes a smooth trace by a small amount."""
+    """A smaller fixed step moves the result toward an independent reference."""
     coarse = make_rays(z=(-1.0,), x=(0.2,))
     fine = make_rays(z=(-1.0,), x=(0.2,))
+    reference = make_rays(z=(-1.0,), x=(0.2,))
     coarse_material = GradientMaterial(n0=1.5, nr2=0.2, step_size=0.04)
     fine_material = GradientMaterial(n0=1.5, nr2=0.2, step_size=0.01)
+    reference_material = GradientMaterial(n0=1.5, nr2=0.2, step_size=0.0025)
     geometry = Plane(CoordinateSystem())
     coarse_material.propagation_model.propagate(coarse, geometry)
     fine_material.propagation_model.propagate(fine, geometry)
+    reference_material.propagation_model.propagate(reference, geometry)
 
-    assert_allclose(coarse.x, fine.x, atol=2e-5)
-    assert_allclose(coarse.L, fine.L, atol=2e-5)
-    assert_allclose(coarse.opd, fine.opd, atol=2e-5)
+    for field in ("x", "L", "opd"):
+        coarse_error = np.max(
+            np.abs(be.to_numpy(getattr(coarse, field) - getattr(reference, field)))
+        )
+        fine_error = np.max(
+            np.abs(be.to_numpy(getattr(fine, field) - getattr(reference, field)))
+        )
+        assert fine_error < coarse_error
 
 
 def test_gradient_index_is_used_at_refractive_boundary(set_test_backend):
@@ -243,3 +253,71 @@ def test_surface_paraxial_trace_rejects_gradient_material():
 def test_grin_model_does_not_support_paraxial_propagation():
     """The propagation model advertises that paraxial tracing is unsupported."""
     assert GRINPropagation.supports_paraxial is False
+
+
+@pytest.mark.parametrize(
+    ("field", "values"),
+    [
+        ("w", (0.0, 0.55)),
+        ("w", (-0.55, 0.55)),
+        ("w", (np.nan, 0.55)),
+        ("opd", (np.nan, 0.0)),
+    ],
+)
+def test_invalid_wavelength_or_opd_fails_only_that_ray(
+    set_test_backend, field, values
+):
+    """Invalid wavelength and OPD values follow the per-ray failure contract."""
+    rays = make_rays(z=(-1.0, -1.0), x=(0.0, 0.0))
+    setattr(rays, field, be.array(values))
+
+    GradientMaterial(n0=1.5).propagation_model.propagate(
+        rays, Plane(CoordinateSystem())
+    )
+
+    intensity = be.to_numpy(rays.i)
+    positions = be.to_numpy(rays.x)
+    opd = be.to_numpy(rays.opd)
+    assert intensity[0] == 0.0
+    assert intensity[1] == 1.0
+    assert np.isnan(positions[0])
+    assert np.isfinite(positions[1])
+    assert np.isnan(opd[0])
+    assert np.isfinite(opd[1])
+
+
+def test_reverse_batch_failure_is_atomic(set_test_backend):
+    """Unsupported mixed-direction batches fail before modifying ray state."""
+    rays = make_rays(z=(-1.0, -1.0), x=(0.0, 0.0))
+    rays.N = be.array([-1.0, 1.0])
+    before = {
+        name: be.to_numpy(be.copy(getattr(rays, name)))
+        for name in ("x", "y", "z", "L", "M", "N", "i", "w", "opd")
+    }
+    normalized_before = rays.is_normalized
+
+    with pytest.raises(ValueError, match="forward tracing"):
+        GradientMaterial(n0=1.5).propagation_model.propagate(
+            rays, Plane(CoordinateSystem())
+        )
+
+    for name, expected in before.items():
+        np.testing.assert_array_equal(be.to_numpy(getattr(rays, name)), expected)
+    assert rays.is_normalized is normalized_before
+
+
+def test_unresolved_exit_event_fails(set_test_backend):
+    """An event that cannot satisfy the geometric residual fails explicitly."""
+    rays = make_rays(z=(-1.0,))
+    geometry = SimpleNamespace(
+        cs=CoordinateSystem(),
+        distance=lambda probe: be.zeros_like(probe.x),
+    )
+
+    GradientMaterial(n0=1.5, step_size=0.1).propagation_model.propagate(
+        rays, geometry
+    )
+
+    assert_allclose(rays.i, [0.0])
+    assert np.isnan(be.to_numpy(rays.x)[0])
+    assert np.isnan(be.to_numpy(rays.opd)[0])
