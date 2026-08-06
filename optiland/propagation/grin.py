@@ -1,10 +1,11 @@
-"""Gradient-index propagation model configuration."""
+"""Fixed-step RK4 propagation for Gradient 3 materials."""
 
 from __future__ import annotations
 
 import math
 from typing import TYPE_CHECKING
 
+import optiland.backend as be
 from optiland.propagation.base import BasePropagationModel
 
 if TYPE_CHECKING:
@@ -13,8 +14,20 @@ if TYPE_CHECKING:
     from optiland.rays.real_rays import RealRays
 
 
+class _GeometryProbe:
+    """Minimal ray-shaped object used for geometry intersection queries."""
+
+    def __init__(self, x, y, z, L, M, N) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+        self.L = L
+        self.M = M
+        self.N = N
+
+
 class GRINPropagation(BasePropagationModel):
-    """Configuration for fixed-step Gradient 3 propagation."""
+    """Propagate rays through a Gradient 3 material with fixed-step RK4."""
 
     supports_paraxial = False
 
@@ -25,7 +38,7 @@ class GRINPropagation(BasePropagationModel):
         max_steps: int = 10000,
         surface_tolerance: float = 1e-6,
     ) -> None:
-        """Initialize the GRIN propagation configuration."""
+        """Initialize the GRIN propagation model."""
         self.material = material
         self.step_size = self._positive_float("step_size", step_size)
         self.surface_tolerance = self._positive_float(
@@ -49,9 +62,343 @@ class GRINPropagation(BasePropagationModel):
         return value_float
 
     def propagate(self, rays: RealRays, exit_geometry: BaseGeometry) -> None:
-        """Propagate rays through the Gradient 3 material."""
-        del rays, exit_geometry
-        raise NotImplementedError("GRIN RK4 propagation is not implemented yet.")
+        """Propagate rays in-place until they intersect exit_geometry.
+
+        The state uses arc length s, position r, momentum p = n * direction,
+        and optical path length. A fixed-step vectorized RK4 update is used.
+        The final step is shortened by vectorized bisection when its chord
+        intersects the exit geometry.
+
+        Args:
+            rays: Real rays to propagate in-place.
+            exit_geometry: Geometry at which each ray must terminate.
+
+        Raises:
+            ValueError: If the trace is reverse-directed or the GRIN frame is
+                decentered or tilted.
+        """
+        self._validate_exit_geometry(exit_geometry)
+        if be.any(rays.N <= 0):
+            raise ValueError("GRIN propagation only supports forward tracing.")
+
+        x, y, z = be.copy(rays.x), be.copy(rays.y), be.copy(rays.z)
+        norm = be.sqrt(rays.L**2 + rays.M**2 + rays.N**2)
+        initial_valid = (
+            be.isfinite(x)
+            & be.isfinite(y)
+            & be.isfinite(z)
+            & be.isfinite(rays.L)
+            & be.isfinite(rays.M)
+            & be.isfinite(rays.N)
+            & be.isfinite(norm)
+            & (norm > 0)
+        )
+        direction_x = rays.L / be.where(norm > 0, norm, be.ones_like(norm))
+        direction_y = rays.M / be.where(norm > 0, norm, be.ones_like(norm))
+        direction_z = rays.N / be.where(norm > 0, norm, be.ones_like(norm))
+
+        index, gradient_x, gradient_y, gradient_z = self.material.index_and_gradient_at(
+            x, y, z
+        )
+        index_valid = self._valid_index_and_gradient(
+            index, gradient_x, gradient_y, gradient_z
+        )
+        valid = initial_valid & index_valid
+        safe_index = be.where(valid, index, be.ones_like(index))
+        px = safe_index * direction_x
+        py = safe_index * direction_y
+        pz = safe_index * direction_z
+
+        failed = be.logical_not(valid)
+        active = valid
+        optical_path = be.copy(rays.opd)
+
+        for _ in range(self.max_steps):
+            if not be.any(active):
+                break
+
+            candidate = self._rk4_step(x, y, z, px, py, pz, self.step_size)
+            (
+                candidate_x,
+                candidate_y,
+                candidate_z,
+                candidate_px,
+                candidate_py,
+                candidate_pz,
+                candidate_opl,
+                candidate_valid,
+            ) = candidate
+            crossing = active & self._segment_hits(
+                exit_geometry,
+                x,
+                y,
+                z,
+                candidate_x,
+                candidate_y,
+                candidate_z,
+            )
+            invalid_without_exit = active & ~crossing & ~candidate_valid
+            failed = failed | invalid_without_exit
+
+            if be.any(crossing):
+                event = self._refine_exit(
+                    exit_geometry,
+                    x,
+                    y,
+                    z,
+                    px,
+                    py,
+                    pz,
+                    crossing,
+                )
+                (
+                    event_x,
+                    event_y,
+                    event_z,
+                    event_px,
+                    event_py,
+                    event_pz,
+                    event_opl,
+                    event_failed,
+                ) = event
+                update_event = crossing & ~event_failed
+                failed = failed | (crossing & event_failed)
+                x = be.where(update_event, event_x, x)
+                y = be.where(update_event, event_y, y)
+                z = be.where(update_event, event_z, z)
+                px = be.where(update_event, event_px, px)
+                py = be.where(update_event, event_py, py)
+                pz = be.where(update_event, event_pz, pz)
+                optical_path = be.where(
+                    update_event, optical_path + event_opl, optical_path
+                )
+                active = active & ~crossing
+
+            update_regular = active & ~invalid_without_exit
+            x = be.where(update_regular, candidate_x, x)
+            y = be.where(update_regular, candidate_y, y)
+            z = be.where(update_regular, candidate_z, z)
+            px = be.where(update_regular, candidate_px, px)
+            py = be.where(update_regular, candidate_py, py)
+            pz = be.where(update_regular, candidate_pz, pz)
+            optical_path = be.where(
+                update_regular, optical_path + candidate_opl, optical_path
+            )
+            active = update_regular
+
+        failed = failed | active
+        final_index = self.material.index_at(rays.w, x, y, z)
+        final_valid = be.isfinite(final_index) & (final_index > 0)
+        failed = failed | (~failed & ~final_valid)
+        safe_final_index = be.where(final_valid, final_index, be.ones_like(final_index))
+        direction_l = px / safe_final_index
+        direction_m = py / safe_final_index
+        direction_n = pz / safe_final_index
+        direction_norm = be.sqrt(direction_l**2 + direction_m**2 + direction_n**2)
+        safe_direction_norm = be.where(
+            direction_norm > 0, direction_norm, be.ones_like(direction_norm)
+        )
+        final_l = direction_l / safe_direction_norm
+        final_m = direction_m / safe_direction_norm
+        final_n = direction_n / safe_direction_norm
+
+        nan_x = be.full_like(rays.x, be.nan)
+        rays.x = be.where(failed, nan_x, x)
+        rays.y = be.where(failed, nan_x, y)
+        rays.z = be.where(failed, nan_x, z)
+        rays.L = be.where(failed, nan_x, final_l)
+        rays.M = be.where(failed, nan_x, final_m)
+        rays.N = be.where(failed, nan_x, final_n)
+        rays.opd = be.where(failed, nan_x, optical_path)
+        rays.i = be.where(failed, be.zeros_like(rays.i), rays.i)
+        rays.is_normalized = True
+
+    def _validate_exit_geometry(self, exit_geometry: BaseGeometry) -> None:
+        """Reject unsupported decentered and tilted GRIN frames."""
+        coordinate_system = getattr(exit_geometry, "cs", None)
+        if coordinate_system is None:
+            raise TypeError("exit_geometry must provide a coordinate system.")
+
+        for name in ("x", "y", "rx", "ry", "rz"):
+            value = float(be.to_numpy(getattr(coordinate_system, name)))
+            if abs(value) > self.surface_tolerance:
+                raise ValueError(
+                    "GRIN propagation requires a centered, untilted local frame; "
+                    f"exit_geometry.cs.{name}={value} is unsupported."
+                )
+
+    @staticmethod
+    def _valid_index_and_gradient(index, gradient_x, gradient_y, gradient_z):
+        """Return the per-ray validity mask for material evaluation."""
+        return (
+            be.isfinite(index)
+            & (index > 0)
+            & be.isfinite(gradient_x)
+            & be.isfinite(gradient_y)
+            & be.isfinite(gradient_z)
+        )
+
+    def _derivatives(self, x, y, z, px, py, pz):
+        """Evaluate the arc-length differential equations."""
+        index, gradient_x, gradient_y, gradient_z = self.material.index_and_gradient_at(
+            x, y, z
+        )
+        valid = self._valid_index_and_gradient(
+            index, gradient_x, gradient_y, gradient_z
+        )
+        valid = (
+            valid
+            & be.isfinite(x)
+            & be.isfinite(y)
+            & be.isfinite(z)
+            & be.isfinite(px)
+            & be.isfinite(py)
+            & be.isfinite(pz)
+        )
+        safe_index = be.where(valid, index, be.ones_like(index))
+        safe_gradient_x = be.where(valid, gradient_x, be.zeros_like(gradient_x))
+        safe_gradient_y = be.where(valid, gradient_y, be.zeros_like(gradient_y))
+        safe_gradient_z = be.where(valid, gradient_z, be.zeros_like(gradient_z))
+        return (
+            px / safe_index,
+            py / safe_index,
+            pz / safe_index,
+            safe_gradient_x,
+            safe_gradient_y,
+            safe_gradient_z,
+            safe_index,
+            valid,
+        )
+
+    def _rk4_step(self, x, y, z, px, py, pz, step):
+        """Perform one vectorized RK4 step."""
+        k1 = self._derivatives(x, y, z, px, py, pz)
+        k2 = self._derivatives(
+            x + 0.5 * step * k1[0],
+            y + 0.5 * step * k1[1],
+            z + 0.5 * step * k1[2],
+            px + 0.5 * step * k1[3],
+            py + 0.5 * step * k1[4],
+            pz + 0.5 * step * k1[5],
+        )
+        k3 = self._derivatives(
+            x + 0.5 * step * k2[0],
+            y + 0.5 * step * k2[1],
+            z + 0.5 * step * k2[2],
+            px + 0.5 * step * k2[3],
+            py + 0.5 * step * k2[4],
+            pz + 0.5 * step * k2[5],
+        )
+        k4 = self._derivatives(
+            x + step * k3[0],
+            y + step * k3[1],
+            z + step * k3[2],
+            px + step * k3[3],
+            py + step * k3[4],
+            pz + step * k3[5],
+        )
+
+        factor = step / 6.0
+        new_x = x + factor * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0])
+        new_y = y + factor * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])
+        new_z = z + factor * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2])
+        new_px = px + factor * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3])
+        new_py = py + factor * (k1[4] + 2 * k2[4] + 2 * k3[4] + k4[4])
+        new_pz = pz + factor * (k1[5] + 2 * k2[5] + 2 * k3[5] + k4[5])
+        optical_path = factor * (k1[6] + 2 * k2[6] + 2 * k3[6] + k4[6])
+        valid = k1[7] & k2[7] & k3[7] & k4[7]
+        valid = valid & be.isfinite(optical_path)
+        return (
+            new_x,
+            new_y,
+            new_z,
+            new_px,
+            new_py,
+            new_pz,
+            optical_path,
+            valid,
+        )
+
+    def _segment_hits(self, geometry, x0, y0, z0, x1, y1, z1):
+        """Check whether each chord intersects the exit geometry."""
+        chord_x = x1 - x0
+        chord_y = y1 - y0
+        chord_z = z1 - z0
+        chord_length = be.sqrt(chord_x**2 + chord_y**2 + chord_z**2)
+        safe_length = be.where(
+            chord_length > 0, chord_length, be.ones_like(chord_length)
+        )
+        probe = _GeometryProbe(
+            x0,
+            y0,
+            z0,
+            chord_x / safe_length,
+            chord_y / safe_length,
+            chord_z / safe_length,
+        )
+        distance = geometry.distance(probe)
+        return (
+            be.isfinite(distance)
+            & (distance >= -self.surface_tolerance)
+            & (distance <= chord_length + self.surface_tolerance)
+        )
+
+    def _refine_exit(self, geometry, x, y, z, px, py, pz, crossing):
+        """Bisect the final RK4 step to the exit geometry."""
+        iterations = max(
+            4,
+            int(math.ceil(math.log2(self.step_size / self.surface_tolerance))) + 2,
+        )
+        low = be.zeros_like(x)
+        high = be.ones_like(x)
+
+        for _ in range(iterations):
+            middle = 0.5 * (low + high)
+            candidate = self._rk4_step(x, y, z, px, py, pz, self.step_size * middle)
+            candidate_hit = self._segment_hits(
+                geometry, x, y, z, candidate[0], candidate[1], candidate[2]
+            )
+            candidate_invalid = ~candidate[7]
+            high_update = candidate_hit | candidate_invalid
+            low = be.where(crossing & ~high_update, middle, low)
+            high = be.where(crossing & high_update, middle, high)
+
+        event = self._rk4_step(x, y, z, px, py, pz, self.step_size * high)
+        chord_x = event[0] - x
+        chord_y = event[1] - y
+        chord_z = event[2] - z
+        chord_length = be.sqrt(chord_x**2 + chord_y**2 + chord_z**2)
+        safe_length = be.where(
+            chord_length > 0, chord_length, be.ones_like(chord_length)
+        )
+        probe = _GeometryProbe(
+            x,
+            y,
+            z,
+            chord_x / safe_length,
+            chord_y / safe_length,
+            chord_z / safe_length,
+        )
+        distance = geometry.distance(probe)
+        fraction = be.clip(
+            distance / safe_length,
+            be.zeros_like(distance),
+            be.ones_like(distance),
+        )
+        event_x = x + fraction * chord_x
+        event_y = y + fraction * chord_y
+        event_z = z + fraction * chord_z
+        event_failed = crossing & ~(be.isfinite(distance) & event[7])
+        return (
+            event_x,
+            event_y,
+            event_z,
+            event[3],
+            event[4],
+            event[5],
+            event[6],
+            event_failed,
+        )
 
     def to_dict(self) -> dict:
         """Serialize propagation parameters."""
