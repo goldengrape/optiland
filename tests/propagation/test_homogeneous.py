@@ -159,6 +159,8 @@ def test_homogeneous_failure_invalidates_direction(set_test_backend):
     )
 
     assert_allclose(rays.i, be.array([0.0]))
+    for field in ("x", "y", "z"):
+        assert not bool(be.to_numpy(be.isfinite(getattr(rays, field)))[0])
     assert not bool(be.to_numpy(be.isfinite(rays.L))[0])
     assert not bool(be.to_numpy(be.isfinite(rays.M))[0])
     assert not bool(be.to_numpy(be.isfinite(rays.N))[0])

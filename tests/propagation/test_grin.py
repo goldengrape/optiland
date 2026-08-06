@@ -151,8 +151,9 @@ def test_invalid_rays_fail_independently(set_test_backend):
     values = be.to_numpy(rays.i)
     assert values[0] == 0.0
     assert values[1] == 1.0
-    assert np.isnan(be.to_numpy(rays.x)[0])
-    assert np.isfinite(be.to_numpy(rays.x)[1])
+    for field in ("x", "y", "z", "L", "M", "N", "opd"):
+        assert np.isnan(be.to_numpy(getattr(rays, field))[0])
+        assert np.isfinite(be.to_numpy(getattr(rays, field))[1])
     assert_allclose(rays.z[1], [0.0], atol=2e-6)
 
 
@@ -186,6 +187,24 @@ def test_effective_transform_rejects_referenced_rotation(set_test_backend):
 
     with pytest.raises(ValueError, match="effective rotation"):
         GradientMaterial(n0=1.5).propagation_model.propagate(make_rays(), geometry)
+
+
+def test_effective_transform_restrictions_ignore_surface_tolerance(
+    set_test_backend,
+):
+    """Frame restrictions remain strict when exit tolerance is coarse."""
+    material = GradientMaterial(n0=1.5, surface_tolerance=1.0)
+    cases = (
+        (Plane(CoordinateSystem(x=1.0)), "effective x/y translation"),
+        (
+            Plane(CoordinateSystem(reference_cs=CoordinateSystem(rx=0.1))),
+            "effective rotation",
+        ),
+    )
+
+    for geometry, message in cases:
+        with pytest.raises(ValueError, match=message):
+            material.propagation_model.propagate(make_rays(), geometry)
 
 
 def test_gradient_absorption_uses_geometric_path(set_test_backend):
