@@ -132,6 +132,9 @@ coordinate systems through ``get_effective_transform()``. An effective axial
 ``z`` translation is allowed; effective decenter or rotation is rejected. Rays must
 travel in the forward direction (positive local ``N``), and the index must
 remain finite and positive at all RK4 evaluation points.
+The frame restriction uses fixed strict translation and rotation tolerances;
+changing ``surface_tolerance`` only changes exit-event refinement and cannot
+relax the coordinate-frame restriction.
 
 Torch execution currently supports forward evaluation; material coefficients,
 step settings, and image-plane thickness are converted to scalar control

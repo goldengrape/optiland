@@ -30,6 +30,8 @@ class GRINPropagation(BasePropagationModel):
     """Propagate rays through a Gradient 3 material with fixed-step RK4."""
 
     supports_paraxial = False
+    _FRAME_TRANSLATION_TOLERANCE = 1e-12
+    _FRAME_ROTATION_TOLERANCE = 1e-12
 
     def __init__(
         self,
@@ -277,7 +279,7 @@ class GRINPropagation(BasePropagationModel):
         rotation = be.to_numpy(rotation)
         if (
             max(abs(float(translation[0])), abs(float(translation[1])))
-            > self.surface_tolerance
+            > self._FRAME_TRANSLATION_TOLERANCE
         ):
             raise ValueError(
                 "GRIN propagation requires a centered, untilted effective frame; "
@@ -289,7 +291,7 @@ class GRINPropagation(BasePropagationModel):
             for row in range(3)
             for column in range(3)
         )
-        if rotation_error > self.surface_tolerance:
+        if rotation_error > self._FRAME_ROTATION_TOLERANCE:
             raise ValueError(
                 "GRIN propagation requires a centered, untilted effective frame; "
                 f"effective rotation error={rotation_error} is unsupported."

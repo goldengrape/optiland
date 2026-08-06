@@ -147,6 +147,31 @@ def test_final_image_reflective_surface_uses_pre_material(set_test_backend):
     assert_allclose(rays.opd, [1.0])
 
 
+def test_final_image_reflective_surface_requires_pre_material(set_test_backend):
+    """A reflective final surface fails before mutation without material_pre."""
+    rays = RealRays(
+        x=[0.0],
+        y=[0.0],
+        z=[0.0],
+        L=[0.0],
+        M=[0.0],
+        N=[1.0],
+        intensity=[1.0],
+        wavelength=[0.55],
+    )
+    last_surface = SimpleNamespace(
+        thickness=1.0,
+        material_post=IdealMaterial(n=2.0),
+        interaction_model=SimpleNamespace(is_reflective=True),
+    )
+
+    with pytest.raises(ValueError, match="material_pre"):
+        propagate_to_image_plane(rays, last_surface)
+
+    assert_allclose(rays.z, [0.0])
+    assert_allclose(rays.i, [1.0])
+
+
 def test_final_image_grin_rejects_negative_thickness_atomically(set_test_backend):
     """GRIN image propagation rejects negative thickness before ray mutation."""
     rays = RealRays(
@@ -195,6 +220,54 @@ def test_final_image_grin_rejects_nonpositive_global_n_atomically(
 
     assert_allclose(rays.z, [0.0])
     assert_allclose(rays.i, [1.0])
+
+
+def test_final_image_grin_rejects_zero_global_n_atomically(set_test_backend):
+    """GRIN image propagation rejects zero global direction before mutation."""
+    rays = RealRays(
+        x=[0.0],
+        y=[0.0],
+        z=[0.0],
+        L=[0.0],
+        M=[0.0],
+        N=[0.0],
+        intensity=[1.0],
+        wavelength=[0.55],
+    )
+    last_surface = SimpleNamespace(
+        thickness=1.0,
+        material_post=GradientMaterial(n0=1.5),
+    )
+
+    with pytest.raises(ValueError, match="positive global N"):
+        propagate_to_image_plane(rays, last_surface)
+
+    assert_allclose(rays.z, [0.0])
+    assert_allclose(rays.i, [1.0])
+
+
+def test_final_image_grin_rejects_mixed_global_n_atomically(set_test_backend):
+    """A mixed GRIN image batch is rejected without changing any ray."""
+    rays = RealRays(
+        x=[0.0, 0.0],
+        y=[0.0, 0.0],
+        z=[0.0, 0.0],
+        L=[0.0, 0.0],
+        M=[0.0, 0.0],
+        N=[1.0, -1.0],
+        intensity=[1.0, 1.0],
+        wavelength=[0.55, 0.55],
+    )
+    last_surface = SimpleNamespace(
+        thickness=1.0,
+        material_post=GradientMaterial(n0=1.5),
+    )
+
+    with pytest.raises(ValueError, match="positive global N"):
+        propagate_to_image_plane(rays, last_surface)
+
+    assert_allclose(rays.z, [0.0, 0.0])
+    assert_allclose(rays.i, [1.0, 1.0])
 
 
 @pytest.mark.parametrize("thickness", [np.nan, np.inf, -np.inf])
