@@ -27,6 +27,14 @@ bounded exit geometry. The fixed-distance target is a private compatibility
 adapter, not a general public image-surface geometry. Non-finite thickness is
 rejected before the ray state is changed.
 
+For a transmissive last surface, the helper uses ``material_post``. For a
+reflective last surface, it uses the incident ``material_pre``; a reflective
+surface without that material is rejected before the ray state is changed.
+Homogeneous propagation keeps the historical signed-thickness behavior and uses
+absolute geometric path for OPD and absorption. The Gradient 3 image-plane
+adapter supports finite non-negative thickness only: zero thickness is a
+successful no-op, and non-positive global ``N`` is rejected before propagation.
+
 ``HomogeneousPropagation`` follows the straight ray to the exit geometry. It
 adds the refractive index multiplied by physical geometric path length to
 ``rays.opd`` and applies the material extinction coefficient with
@@ -118,9 +126,10 @@ Coordinate and validity constraints
 The Gradient 3 profile uses one global ``x``, ``y``, and ``z`` coordinate frame. It
 does not create a separate material coordinate system. Surface-local ray
 coordinates are transformed into this frame for boundary and propagation
-queries. In the MVP, the GRIN
-exit geometry must have zero ``x`` and ``y`` translation and zero ``rx``,
-``ry``, and ``rz`` rotation. An axial ``z`` translation is allowed. Rays must
+queries. In the MVP, the effective GRIN exit transform must have zero ``x`` and ``y``
+translation and an identity rotation. The check includes all referenced
+coordinate systems through ``get_effective_transform()``. An effective axial
+``z`` translation is allowed; effective decenter or rotation is rejected. Rays must
 travel in the forward direction (positive local ``N``), and the index must
 remain finite and positive at all RK4 evaluation points.
 
@@ -133,7 +142,9 @@ a non-positive local ``N`` are rejected before ray state is modified. An exit th
 cannot be reached within ``max_steps`` is a per-ray failure. A successful exit
 must satisfy the declared geometric residual tolerance; an unresolved event is
 also a per-ray failure. A failed ray has zero intensity and ``NaN`` position,
-direction, and OPD; other rays continue. Invalid wavelengths, initial OPD,
+direction, and OPD; other rays continue. Homogeneous propagation uses the
+same failed-ray state.
+Invalid wavelengths, initial OPD,
 local index, gradients, extinction, final direction, or attenuation cannot
 produce a successful ray. Invalid constructor parameters raise ``TypeError`` or
 ``ValueError`` with the parameter name in the message.

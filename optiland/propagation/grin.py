@@ -113,7 +113,16 @@ class GRINPropagation(BasePropagationModel):
         pz = safe_index * direction_z
 
         failed = be.logical_not(valid)
-        active = valid
+        at_exit = valid & self._at_exit(
+            exit_geometry,
+            x,
+            y,
+            z,
+            direction_x,
+            direction_y,
+            direction_z,
+        )
+        active = valid & ~at_exit
         optical_path = be.copy(rays.opd)
         geometric_path = be.zeros_like(optical_path)
 
@@ -252,18 +261,39 @@ class GRINPropagation(BasePropagationModel):
         rays.is_normalized = True
 
     def _validate_exit_geometry(self, exit_geometry: BaseGeometry) -> None:
-        """Reject unsupported decentered and tilted GRIN frames."""
+        """Reject unsupported effective decentered and tilted GRIN frames."""
         coordinate_system = getattr(exit_geometry, "cs", None)
         if coordinate_system is None:
             raise TypeError("exit_geometry must provide a coordinate system.")
 
-        for name in ("x", "y", "rx", "ry", "rz"):
-            value = float(be.to_numpy(getattr(coordinate_system, name)))
-            if abs(value) > self.surface_tolerance:
-                raise ValueError(
-                    "GRIN propagation requires a centered, untilted local frame; "
-                    f"exit_geometry.cs.{name}={value} is unsupported."
-                )
+        try:
+            translation, rotation = coordinate_system.get_effective_transform()
+        except AttributeError as exc:
+            raise TypeError(
+                "exit_geometry.cs must provide get_effective_transform()."
+            ) from exc
+
+        translation = be.to_numpy(translation)
+        rotation = be.to_numpy(rotation)
+        if (
+            max(abs(float(translation[0])), abs(float(translation[1])))
+            > self.surface_tolerance
+        ):
+            raise ValueError(
+                "GRIN propagation requires a centered, untilted effective frame; "
+                f"effective x/y translation={translation[:2]} is unsupported."
+            )
+
+        rotation_error = max(
+            abs(float(rotation[row, column]) - float(row == column))
+            for row in range(3)
+            for column in range(3)
+        )
+        if rotation_error > self.surface_tolerance:
+            raise ValueError(
+                "GRIN propagation requires a centered, untilted effective frame; "
+                f"effective rotation error={rotation_error} is unsupported."
+            )
 
     @staticmethod
     def _valid_index_and_gradient(index, gradient_x, gradient_y, gradient_z):
@@ -383,6 +413,12 @@ class GRINPropagation(BasePropagationModel):
             & (distance >= -self.surface_tolerance)
             & (distance <= chord_length + self.surface_tolerance)
         )
+
+    def _at_exit(self, geometry, x, y, z, direction_x, direction_y, direction_z):
+        """Return the rays whose current position is already on the exit."""
+        probe = _GeometryProbe(x, y, z, direction_x, direction_y, direction_z)
+        distance = geometry.distance(probe)
+        return be.isfinite(distance) & (be.abs(distance) <= self.surface_tolerance)
 
     def _refine_exit(self, geometry, x, y, z, px, py, pz, crossing):
         """Bisect and re-integrate the final RK4 step at the exit."""

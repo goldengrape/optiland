@@ -109,6 +109,39 @@ def test_spherical_exit_geometry_is_refined(set_test_backend):
     assert_allclose(rays.opd, [1.5 * (1.0 + sag)], atol=2e-6)
 
 
+def test_plane_exit_at_start_is_a_successful_noop(set_test_backend):
+    """A ray already on a plane exit is not forced through a zero step."""
+    rays = make_rays(z=(0.0,), x=(0.2,), direction=(0.2, 0.0, 0.9797959))
+    rays.opd = be.array([3.25])
+    rays.i = be.array([0.75])
+    material = GradientMaterial(n0=1.5, k0=0.001, step_size=0.1)
+
+    material.propagation_model.propagate(rays, Plane(CoordinateSystem()))
+
+    assert_allclose(rays.x, [0.2])
+    assert_allclose(rays.z, [0.0])
+    assert_allclose(rays.opd, [3.25])
+    assert_allclose(rays.i, [0.75])
+    assert_allclose(rays.L**2 + rays.M**2 + rays.N**2, [1.0])
+
+
+def test_spherical_exit_at_start_is_a_successful_noop(set_test_backend):
+    """A ray already on a centered sphere exit is a successful no-op."""
+    sag = 0.2**2 / (10.0 * (1.0 + np.sqrt(1.0 - 0.2**2 / 10.0**2)))
+    rays = make_rays(z=(sag,), x=(0.2,), direction=(0.0, 0.0, 1.0))
+    rays.opd = be.array([1.25])
+    material = GradientMaterial(n0=1.5, step_size=0.1)
+
+    material.propagation_model.propagate(
+        rays, StandardGeometry(CoordinateSystem(), radius=10.0)
+    )
+
+    assert_allclose(rays.x, [0.2], atol=1e-8)
+    assert_allclose(rays.z, [sag], atol=1e-8)
+    assert_allclose(rays.opd, [1.25])
+    assert_allclose(rays.i, [1.0])
+
+
 def test_invalid_rays_fail_independently(set_test_backend):
     """Invalid index values zero only the affected ray intensity."""
     rays = make_rays(z=(-1.0, -0.1), x=(0.0, 0.0))
@@ -147,6 +180,14 @@ def test_reverse_trace_and_unsupported_frame_raise(set_test_backend):
         material.propagation_model.propagate(frame_rays, shifted_geometry)
 
 
+def test_effective_transform_rejects_referenced_rotation(set_test_backend):
+    """Inherited effective rotation is outside the Gradient 3 MVP contract."""
+    geometry = Plane(CoordinateSystem(reference_cs=CoordinateSystem(rx=0.1)))
+
+    with pytest.raises(ValueError, match="effective rotation"):
+        GradientMaterial(n0=1.5).propagation_model.propagate(make_rays(), geometry)
+
+
 def test_gradient_absorption_uses_geometric_path(set_test_backend):
     """Constant extinction attenuates intensity over the ray path."""
     rays = make_rays(z=(-0.5,), direction=(0.0, 0.0, 1.0))
@@ -163,7 +204,7 @@ def test_gradient_absorption_uses_geometric_path(set_test_backend):
 
 
 def test_gradient_step_size_converges(set_test_backend):
-    """A smaller fixed step moves the result toward an independent reference."""
+    """A smaller fixed step moves the result toward a finer same-model result."""
     coarse = make_rays(z=(-1.0,), x=(0.2,))
     fine = make_rays(z=(-1.0,), x=(0.2,))
     reference = make_rays(z=(-1.0,), x=(0.2,))
@@ -264,9 +305,7 @@ def test_grin_model_does_not_support_paraxial_propagation():
         ("opd", (np.nan, 0.0)),
     ],
 )
-def test_invalid_wavelength_or_opd_fails_only_that_ray(
-    set_test_backend, field, values
-):
+def test_invalid_wavelength_or_opd_fails_only_that_ray(set_test_backend, field, values):
     """Invalid wavelength and OPD values follow the per-ray failure contract."""
     rays = make_rays(z=(-1.0, -1.0), x=(0.0, 0.0))
     setattr(rays, field, be.array(values))
@@ -306,15 +345,15 @@ def test_reverse_batch_failure_is_atomic(set_test_backend):
     assert rays.is_normalized is normalized_before
 
 
-def test_unresolved_exit_event_fails(set_test_backend):
-    """An event that cannot satisfy the geometric residual fails explicitly."""
+def test_unreachable_exit_event_fails(set_test_backend):
+    """An unreachable exit marks the ray as failed without affecting others."""
     rays = make_rays(z=(-1.0,))
     geometry = SimpleNamespace(
         cs=CoordinateSystem(),
-        distance=lambda probe: be.zeros_like(probe.x),
+        distance=lambda probe: be.full_like(probe.x, be.nan),
     )
 
-    GradientMaterial(n0=1.5, step_size=0.1).propagation_model.propagate(
+    GradientMaterial(n0=1.5, step_size=0.1, max_steps=2).propagation_model.propagate(
         rays, geometry
     )
 
