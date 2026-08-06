@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from optiland import backend as be
+from optiland.coordinate_system import CoordinateSystem
+from optiland.geometries import Plane
 from optiland.materials.ideal import IdealMaterial
 from optiland.propagation.homogeneous import HomogeneousPropagation
 from optiland.rays.real_rays import RealRays
@@ -13,30 +15,30 @@ from ..utils import assert_allclose
 def test_homogeneous_propagation_position_update(set_test_backend):
     """Verify that ray coordinates are updated correctly."""
     basic_rays = RealRays(
-        x=[0], y=[0], z=[0], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
+        x=[0], y=[0], z=[-10], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
     )
     material = IdealMaterial(n=1.0)  # k=0 by default
     model = HomogeneousPropagation(material)
     t = 10.0
 
-    model.propagate(basic_rays, t)
+    model.propagate(basic_rays, Plane(CoordinateSystem()))
 
     assert_allclose(basic_rays.x, be.array([0.0]))
     assert_allclose(basic_rays.y, be.array([0.0]))
-    assert_allclose(basic_rays.z, be.array([10.0]))
+    assert_allclose(basic_rays.z, be.array([0.0]))
 
 
 def test_homogeneous_propagation_no_attenuation_with_k0(set_test_backend):
     """Verify ray intensity is unchanged when k=0."""
     basic_rays = RealRays(
-        x=[0], y=[0], z=[0], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
+        x=[0], y=[0], z=[-10], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
     )
     material = IdealMaterial(n=1.0, k=0.0)
     model = HomogeneousPropagation(material)
     t = 10.0
 
     initial_intensity = be.copy(basic_rays.i)
-    model.propagate(basic_rays, t)
+    model.propagate(basic_rays, Plane(CoordinateSystem()))
 
     assert_allclose(basic_rays.i, initial_intensity)
 
@@ -44,7 +46,7 @@ def test_homogeneous_propagation_no_attenuation_with_k0(set_test_backend):
 def test_homogeneous_propagation_attenuation_with_k_gt_0(set_test_backend):
     """Verify ray intensity is correctly attenuated when k > 0."""
     basic_rays = RealRays(
-        x=[0], y=[0], z=[0], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
+        x=[0], y=[0], z=[-10], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
     )
     k_val = 0.1
     wavelength = be.to_numpy(basic_rays.w)[0]
@@ -54,7 +56,7 @@ def test_homogeneous_propagation_attenuation_with_k_gt_0(set_test_backend):
     model = HomogeneousPropagation(material)
 
     initial_intensity = be.to_numpy(basic_rays.i)[0]
-    model.propagate(basic_rays, t)
+    model.propagate(basic_rays, Plane(CoordinateSystem()))
 
     # Calculate expected intensity based on Beer-Lambert law
     # alpha = 4 * pi * k / lambda
@@ -69,7 +71,7 @@ def test_homogeneous_propagation_attenuation_with_k_gt_0(set_test_backend):
 def test_homogeneous_propagation_normalizes_rays(set_test_backend):
     """Verify that unnormalized rays are normalized after propagation."""
     basic_rays = RealRays(
-        x=[0], y=[0], z=[0], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
+        x=[0], y=[0], z=[-10], L=[0], M=[0], N=[1], intensity=[1.0], wavelength=[0.5]
     )
     material = IdealMaterial(n=1.0)
     model = HomogeneousPropagation(material)
@@ -78,7 +80,7 @@ def test_homogeneous_propagation_normalizes_rays(set_test_backend):
     basic_rays.L = basic_rays.L * 2
     basic_rays.is_normalized = False
 
-    model.propagate(basic_rays, t=10.0)
+    model.propagate(basic_rays, Plane(CoordinateSystem()))
 
     assert basic_rays.is_normalized is True
     magnitude = be.sqrt(basic_rays.L**2 + basic_rays.M**2 + basic_rays.N**2)

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import optiland.backend as be
 from optiland.distribution import create_distribution
+from optiland.propagation.real import propagate_to_image_plane
 from optiland.rays import PolarizedRays, RayGenerator
 from optiland.raytrace.base import BaseRayTracer
 
@@ -106,9 +107,7 @@ class RealRayTracer(BaseRayTracer):
         # Propagate to the image surface
         if self.optic.image_surface:
             last_surface = self.optic.surfaces[-1]
-            last_surface.material_post.propagation_model.propagate(
-                rays, last_surface.thickness
-            )
+            propagate_to_image_plane(rays, last_surface)
 
         if isinstance(rays, PolarizedRays):
             rays.update_intensity(self.optic.polarization_state)
@@ -145,9 +144,7 @@ class RealRayTracer(BaseRayTracer):
 
         # Propagate to the image surface
         last_surface = self.optic.surfaces[-1]
-        last_surface.material_post.propagation_model.propagate(
-            rays, last_surface.thickness
-        )
+        propagate_to_image_plane(rays, last_surface)
 
         # update intensity
         self.optic.surfaces.intensity[-1, :] = rays.i

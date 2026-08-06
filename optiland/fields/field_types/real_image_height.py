@@ -6,6 +6,7 @@ Kramer Harrison, 2025
 from __future__ import annotations
 
 import optiland.backend as be
+from optiland.propagation.real import propagate_to_image_plane
 from optiland.utils import globalize_coordinates
 
 from .base import BaseFieldDefinition
@@ -84,9 +85,7 @@ class RealImageHeightField(BaseFieldDefinition):
 
             # Propagate to image surface
             last_surface = optic.surfaces[-1]
-            last_surface.material_post.propagation_model.propagate(
-                rays, last_surface.thickness
-            )
+            propagate_to_image_plane(rays, last_surface)
 
             # 3. Get intersection at image plane
             curr_x = rays.x
