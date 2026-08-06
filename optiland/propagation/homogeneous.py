@@ -42,6 +42,7 @@ class HomogeneousPropagation(BasePropagationModel):
         rays.x = rays.x + t * rays.L
         rays.y = rays.y + t * rays.M
         rays.z = rays.z + t * rays.N
+        rays.opd = rays.opd + be.abs(t * self.material.n(rays.w))
 
         # Handle absorption based on the material's extinction coefficient k
         k = self.material.k(rays.w)
