@@ -97,8 +97,8 @@ class GRINPropagation(BasePropagationModel):
         direction_y = rays.M / be.where(norm > 0, norm, be.ones_like(norm))
         direction_z = rays.N / be.where(norm > 0, norm, be.ones_like(norm))
 
-        index, gradient_x, gradient_y, gradient_z = self.material.index_and_gradient_at(
-            x, y, z
+        index, gradient_x, gradient_y, gradient_z = (
+            self.material.index_and_gradient_at_geometry(x, y, z, exit_geometry)
         )
         index_valid = self._valid_index_and_gradient(
             index, gradient_x, gradient_y, gradient_z
@@ -118,7 +118,9 @@ class GRINPropagation(BasePropagationModel):
             if not be.any(active):
                 break
 
-            candidate = self._rk4_step(x, y, z, px, py, pz, self.step_size)
+            candidate = self._rk4_step(
+                x, y, z, px, py, pz, self.step_size, exit_geometry
+            )
             (
                 candidate_x,
                 candidate_y,
@@ -195,7 +197,7 @@ class GRINPropagation(BasePropagationModel):
             active = update_regular
 
         failed = failed | active
-        final_index = self.material.index_at(rays.w, x, y, z)
+        final_index = self.material.index_at_geometry(rays.w, x, y, z, exit_geometry)
         final_valid = be.isfinite(final_index) & (final_index > 0)
         failed = failed | (~failed & ~final_valid)
         safe_final_index = be.where(final_valid, final_index, be.ones_like(final_index))
@@ -251,10 +253,10 @@ class GRINPropagation(BasePropagationModel):
             & be.isfinite(gradient_z)
         )
 
-    def _derivatives(self, x, y, z, px, py, pz):
+    def _derivatives(self, x, y, z, px, py, pz, geometry):
         """Evaluate the arc-length differential equations."""
-        index, gradient_x, gradient_y, gradient_z = self.material.index_and_gradient_at(
-            x, y, z
+        index, gradient_x, gradient_y, gradient_z = (
+            self.material.index_and_gradient_at_geometry(x, y, z, geometry)
         )
         valid = self._valid_index_and_gradient(
             index, gradient_x, gradient_y, gradient_z
@@ -283,9 +285,9 @@ class GRINPropagation(BasePropagationModel):
             valid,
         )
 
-    def _rk4_step(self, x, y, z, px, py, pz, step):
+    def _rk4_step(self, x, y, z, px, py, pz, step, geometry):
         """Perform one vectorized RK4 step."""
-        k1 = self._derivatives(x, y, z, px, py, pz)
+        k1 = self._derivatives(x, y, z, px, py, pz, geometry)
         k2 = self._derivatives(
             x + 0.5 * step * k1[0],
             y + 0.5 * step * k1[1],
@@ -293,6 +295,7 @@ class GRINPropagation(BasePropagationModel):
             px + 0.5 * step * k1[3],
             py + 0.5 * step * k1[4],
             pz + 0.5 * step * k1[5],
+            geometry,
         )
         k3 = self._derivatives(
             x + 0.5 * step * k2[0],
@@ -301,6 +304,7 @@ class GRINPropagation(BasePropagationModel):
             px + 0.5 * step * k2[3],
             py + 0.5 * step * k2[4],
             pz + 0.5 * step * k2[5],
+            geometry,
         )
         k4 = self._derivatives(
             x + step * k3[0],
@@ -309,6 +313,7 @@ class GRINPropagation(BasePropagationModel):
             px + step * k3[3],
             py + step * k3[4],
             pz + step * k3[5],
+            geometry,
         )
 
         factor = step / 6.0
@@ -357,7 +362,7 @@ class GRINPropagation(BasePropagationModel):
         )
 
     def _refine_exit(self, geometry, x, y, z, px, py, pz, crossing):
-        """Bisect the final RK4 step to the exit geometry."""
+        """Bisect and re-integrate the final RK4 step at the exit."""
         iterations = max(
             4,
             int(math.ceil(math.log2(self.step_size / self.surface_tolerance))) + 2,
@@ -367,7 +372,9 @@ class GRINPropagation(BasePropagationModel):
 
         for _ in range(iterations):
             middle = 0.5 * (low + high)
-            candidate = self._rk4_step(x, y, z, px, py, pz, self.step_size * middle)
+            candidate = self._rk4_step(
+                x, y, z, px, py, pz, self.step_size * middle, geometry
+            )
             candidate_hit = self._segment_hits(
                 geometry, x, y, z, candidate[0], candidate[1], candidate[2]
             )
@@ -376,7 +383,35 @@ class GRINPropagation(BasePropagationModel):
             low = be.where(crossing & ~high_update, middle, low)
             high = be.where(crossing & high_update, middle, high)
 
-        event = self._rk4_step(x, y, z, px, py, pz, self.step_size * high)
+        event = None
+        distance = be.full_like(x, be.nan)
+        for _ in range(2):
+            event = self._rk4_step(x, y, z, px, py, pz, self.step_size * high, geometry)
+            chord_x = event[0] - x
+            chord_y = event[1] - y
+            chord_z = event[2] - z
+            chord_length = be.sqrt(chord_x**2 + chord_y**2 + chord_z**2)
+            safe_length = be.where(
+                chord_length > 0, chord_length, be.ones_like(chord_length)
+            )
+            probe = _GeometryProbe(
+                x,
+                y,
+                z,
+                chord_x / safe_length,
+                chord_y / safe_length,
+                chord_z / safe_length,
+            )
+            distance = geometry.distance(probe)
+            valid_event = be.isfinite(distance) & event[7]
+            fraction = be.clip(
+                distance / safe_length,
+                be.zeros_like(distance),
+                be.ones_like(distance),
+            )
+            high = be.where(crossing & valid_event, high * fraction, high)
+
+        event = self._rk4_step(x, y, z, px, py, pz, self.step_size * high, geometry)
         chord_x = event[0] - x
         chord_y = event[1] - y
         chord_z = event[2] - z
@@ -393,19 +428,11 @@ class GRINPropagation(BasePropagationModel):
             chord_z / safe_length,
         )
         distance = geometry.distance(probe)
-        fraction = be.clip(
-            distance / safe_length,
-            be.zeros_like(distance),
-            be.ones_like(distance),
-        )
-        event_x = x + fraction * chord_x
-        event_y = y + fraction * chord_y
-        event_z = z + fraction * chord_z
         event_failed = crossing & ~(be.isfinite(distance) & event[7])
         return (
-            event_x,
-            event_y,
-            event_z,
+            event[0],
+            event[1],
+            event[2],
             event[3],
             event[4],
             event[5],

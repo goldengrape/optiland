@@ -19,20 +19,22 @@ The method changes ``RealRays`` in place and stops each ray at
 system used during the surface trace. A model must not be called with the old
 numeric-distance interface.
 
-Direct final-image propagation is a compatibility exception in the caller:
-the target returns ``last_surface.thickness`` as one fixed signed ray parameter
-for every ray. It does not intersect a physical axial plane, so an off-axis ray
-keeps the historical update ``position += thickness * direction``.
+Direct final-image propagation constructs a target plane through the historical
+endpoint obtained from ``last_surface.thickness``. Homogeneous propagation
+therefore preserves the historical update ``position += thickness * direction``,
+while position-dependent propagation can decrease its remaining distance to a
+bounded exit geometry.
 
 ``HomogeneousPropagation`` follows the straight ray to the exit geometry. It
-adds ``abs(t * n)`` to ``rays.opd`` and applies the material extinction
-coefficient with
+adds the refractive index multiplied by physical geometric path length to
+``rays.opd`` and applies the material extinction coefficient with
 
 .. math::
 
-   I = I_0 \exp\left(-\frac{4\pi k}{\lambda} \, t\,10^3\right),
+   I = I_0 \exp\left(-\frac{4\pi k}{\lambda} \, |t|\,||direction||\,10^3\right),
 
-where ``t`` is in millimeters and wavelength is in micrometers.
+where ``t`` is the signed ray parameter, direction need not be unit length,
+and wavelength is in micrometers.
 
 Position-aware material indices
 --------------------------------
@@ -40,8 +42,9 @@ Position-aware material indices
 ``BaseMaterial.index_at(wavelength, x, y, z)`` is the boundary-index lookup.
 The default implementation returns ``n(wavelength)``, so ordinary materials
 keep their existing behavior. A spatial material overrides this method and
-may also provide an analytic gradient for its propagation model. Coordinates
-passed to this method are local surface coordinates in millimeters.
+may also provide an analytic gradient for its propagation model. Direct ``index_at`` calls use the material global millimeter coordinates.
+Surface interactions use a geometry-aware lookup that transforms local surface
+coordinates into that global frame before evaluating a spatial profile.
 
 Gradient 3 material
 -------------------
@@ -103,12 +106,18 @@ ray. The optical path is still integrated separately through ``n``.
 Coordinate and validity constraints
 -----------------------------------
 
-The Gradient 3 profile uses the local ``x``, ``y``, and ``z`` coordinates. It
-does not create a separate material coordinate system. In the MVP, the GRIN
+The Gradient 3 profile uses one global ``x``, ``y``, and ``z`` coordinate frame. It
+does not create a separate material coordinate system. Surface-local ray
+coordinates are transformed into this frame for boundary and propagation
+queries. In the MVP, the GRIN
 exit geometry must have zero ``x`` and ``y`` translation and zero ``rx``,
 ``ry``, and ``rz`` rotation. An axial ``z`` translation is allowed. Rays must
 travel in the forward direction (positive local ``N``), and the index must
 remain finite and positive at all RK4 evaluation points.
+
+Torch execution currently supports forward evaluation; material coefficients,
+step settings, and image-plane thickness are converted to scalar control
+values and are not differentiable parameters.
 
 Gradient 3 propagation does not support paraxial tracing. It also does not
 support an exit that cannot be reached within ``max_steps``. A failed ray has

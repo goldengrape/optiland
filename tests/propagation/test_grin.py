@@ -194,6 +194,39 @@ def test_gradient_index_is_used_at_refractive_boundary(set_test_backend):
     assert_allclose(rays.z, [10.0, 10.0], atol=1e-8)
 
 
+def test_gradient_axial_profile_uses_one_global_coordinate_frame(
+    set_test_backend,
+):
+    """Axial index terms remain continuous across translated surface frames."""
+    previous = Surface(
+        previous_surface=None,
+        geometry=Plane(CoordinateSystem(z=0.0)),
+        material_post=IdealMaterial(n=1.0),
+    )
+    entry = Surface(
+        previous_surface=previous,
+        geometry=Plane(CoordinateSystem(z=0.0)),
+        material_post=GradientMaterial(
+            n0=1.5, nz1=0.1, step_size=0.1, surface_tolerance=1e-8
+        ),
+    )
+    exit_surface = Surface(
+        previous_surface=entry,
+        geometry=Plane(CoordinateSystem(z=10.0)),
+        material_post=IdealMaterial(n=1.0),
+    )
+    rays = make_rays(z=(-1.0,))
+
+    entry.trace(rays)
+    exit_surface.trace(rays)
+
+    assert_allclose(rays.z, [10.0], atol=2e-7)
+    assert_allclose(rays.opd, [21.0], atol=2e-6)
+    assert_allclose(rays.L, [0.0], atol=2e-7)
+    assert_allclose(rays.M, [0.0], atol=2e-7)
+    assert_allclose(rays.N, [1.0], atol=2e-7)
+
+
 def test_surface_paraxial_trace_rejects_gradient_material():
     """A surface whose pre-material is GRIN rejects paraxial tracing."""
     surface = Surface(

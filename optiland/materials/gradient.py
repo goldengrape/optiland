@@ -12,7 +12,7 @@ from optiland.propagation.grin import GRINPropagation
 class GradientMaterial(BaseMaterial):
     """Gradient 3 polynomial material.
 
-    The refractive-index profile is expressed in the material's local
+    The refractive-index profile is expressed in the global
     millimeter coordinate system as
 
     n(x, y, z) = n0 + nr2*r2 + nr4*r4 + nr6*r6
@@ -115,18 +115,48 @@ class GradientMaterial(BaseMaterial):
         return be.array(self.k0)
 
     def index_at(self, wavelength, x, y, z):
-        """Return the Gradient 3 index at local coordinates."""
+        """Return the Gradient 3 index at global coordinates."""
         del wavelength
         index, _, _, _ = self.index_and_gradient_at(x, y, z)
         return index
+
+    @staticmethod
+    def _global_coordinates(x, y, z, geometry):
+        """Transform geometry-local coordinates into global coordinates."""
+        translation, rotation = geometry.cs.get_effective_transform()
+        return (
+            translation[0]
+            + rotation[0, 0] * x
+            + rotation[0, 1] * y
+            + rotation[0, 2] * z,
+            translation[1]
+            + rotation[1, 0] * x
+            + rotation[1, 1] * y
+            + rotation[1, 2] * z,
+            translation[2]
+            + rotation[2, 0] * x
+            + rotation[2, 1] * y
+            + rotation[2, 2] * z,
+        )
+
+    def index_at_geometry(self, wavelength, x, y, z, geometry):
+        """Return the profile index after transforming to global coordinates."""
+        del wavelength
+        index, _, _, _ = self.index_and_gradient_at_geometry(x, y, z, geometry)
+        return index
+
+    def index_and_gradient_at_geometry(self, x, y, z, geometry):
+        """Return the profile and gradient at a geometry-local position."""
+        global_x, global_y, global_z = self._global_coordinates(x, y, z, geometry)
+        return self.index_and_gradient_at(global_x, global_y, global_z)
 
     def index_and_gradient_at(self, x, y, z):
         """Return the index and analytic spatial gradient.
 
         Args:
-            x: Local x-coordinate in millimeters.
-            y: Local y-coordinate in millimeters.
-            z: Local z-coordinate in millimeters.
+            x: Global x-coordinate in millimeters.
+            y: Global y-coordinate in millimeters.
+            z: Global z-coordinate in millimeters.
 
         Returns:
             A tuple containing n, dn/dx, dn/dy, and dn/dz.
@@ -154,7 +184,7 @@ class GradientMaterial(BaseMaterial):
         return index, gradient_x, gradient_y, gradient_z
 
     def to_dict(self):
-        """Serialize the material and its propagation configuration."""
+        """Serialize the material and nested propagation configuration."""
         data = super().to_dict()
         data.update(
             {
@@ -166,9 +196,6 @@ class GradientMaterial(BaseMaterial):
                 "nz2": self.nz2,
                 "nz3": self.nz3,
                 "k0": self.k0,
-                "step_size": self.step_size,
-                "max_steps": self.max_steps,
-                "surface_tolerance": self.surface_tolerance,
                 "z_reference": self.z_reference,
             }
         )
@@ -177,6 +204,7 @@ class GradientMaterial(BaseMaterial):
     @classmethod
     def from_dict(cls, data):
         """Deserialize a Gradient 3 material."""
+        propagation_data = data.get("propagation_model") or {}
         return cls(
             n0=data["n0"],
             nr2=data.get("nr2", 0.0),
@@ -186,8 +214,10 @@ class GradientMaterial(BaseMaterial):
             nz2=data.get("nz2", 0.0),
             nz3=data.get("nz3", 0.0),
             k0=data.get("k0", 0.0),
-            step_size=data.get("step_size", 0.01),
-            max_steps=data.get("max_steps", 10000),
-            surface_tolerance=data.get("surface_tolerance", 1e-6),
+            step_size=propagation_data.get("step_size", data.get("step_size", 0.01)),
+            max_steps=propagation_data.get("max_steps", data.get("max_steps", 10000)),
+            surface_tolerance=propagation_data.get(
+                "surface_tolerance", data.get("surface_tolerance", 1e-6)
+            ),
             z_reference=data.get("z_reference", 0.0),
         )

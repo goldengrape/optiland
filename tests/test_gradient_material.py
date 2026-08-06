@@ -117,3 +117,21 @@ def test_gradient3_serialization_round_trip(set_test_backend):
     assert isinstance(restored, GradientMaterial)
     assert isinstance(restored.propagation_model, GRINPropagation)
     assert restored.to_dict() == material.to_dict()
+
+
+def test_gradient3_serialization_uses_nested_propagation_settings():
+    """Nested propagation settings are authoritative over legacy top-level keys."""
+    material = GradientMaterial(
+        n0=1.5, step_size=0.02, max_steps=77, surface_tolerance=2e-6
+    )
+    data = material.to_dict()
+    data.update({"step_size": 99.0, "max_steps": 1, "surface_tolerance": 1e-2})
+
+    restored = BaseMaterial.from_dict(data)
+
+    assert restored.step_size == 0.02
+    assert restored.max_steps == 77
+    assert restored.surface_tolerance == 2e-6
+    assert "step_size" not in restored.to_dict()
+    assert "max_steps" not in restored.to_dict()
+    assert "surface_tolerance" not in restored.to_dict()

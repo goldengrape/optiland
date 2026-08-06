@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import weakref
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -20,6 +21,9 @@ import optiland.backend as be
 from optiland._suggest import options_hint
 from optiland.propagation.base import BasePropagationModel
 from optiland.propagation.homogeneous import HomogeneousPropagation
+
+if TYPE_CHECKING:
+    from optiland.geometries.base import BaseGeometry
 
 # Maps id(array) -> (weakref, content_digest, version_token) so the O(N) content
 # hash in BaseMaterial._array_metadata_key runs once per array object and is
@@ -256,6 +260,33 @@ class BaseMaterial(ABC):
             The refractive index at the requested wavelength and position.
         """
         return self.n(wavelength)
+
+    def index_at_geometry(
+        self,
+        wavelength: float | be.ndarray,
+        x: float | be.ndarray,
+        y: float | be.ndarray,
+        z: float | be.ndarray,
+        geometry: BaseGeometry,
+    ) -> float | be.ndarray:
+        """Return the refractive index using a geometry-aware position.
+
+        The default implementation preserves homogeneous and custom material
+        behavior. Spatially varying materials may override this method when
+        their profile is defined in a stable coordinate frame.
+
+        Args:
+            wavelength: Wavelength in microns.
+            x: Local x-coordinate in millimeters.
+            y: Local y-coordinate in millimeters.
+            z: Local z-coordinate in millimeters.
+            geometry: Geometry whose coordinate system contains the position.
+
+        Returns:
+            The refractive index at the requested position.
+        """
+        del geometry
+        return self.index_at(wavelength, x, y, z)
 
     @abstractmethod
     def _calculate_n(
