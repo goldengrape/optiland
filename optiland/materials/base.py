@@ -233,6 +233,30 @@ class BaseMaterial(ABC):
         self._k_cache[cache_key] = self._detach_if_tensor(result)
         return self._k_cache[cache_key]
 
+    def index_at(
+        self,
+        wavelength: float | be.ndarray,
+        x: float | be.ndarray,
+        y: float | be.ndarray,
+        z: float | be.ndarray,
+    ) -> float | be.ndarray:
+        """Return the refractive index at a spatial position.
+
+        Homogeneous materials ignore the position and use their usual
+        wavelength-dependent refractive-index calculation. Spatially varying
+        materials override this method.
+
+        Args:
+            wavelength: Wavelength in microns.
+            x: Local x-coordinate in millimeters.
+            y: Local y-coordinate in millimeters.
+            z: Local z-coordinate in millimeters.
+
+        Returns:
+            The refractive index at the requested wavelength and position.
+        """
+        return self.n(wavelength)
+
     @abstractmethod
     def _calculate_n(
         self, wavelength: float | be.ndarray, **kwargs
