@@ -19,6 +19,11 @@ The method changes ``RealRays`` in place and stops each ray at
 system used during the surface trace. A model must not be called with the old
 numeric-distance interface.
 
+Direct final-image propagation is a compatibility exception in the caller:
+the target returns ``last_surface.thickness`` as one fixed signed ray parameter
+for every ray. It does not intersect a physical axial plane, so an off-axis ray
+keeps the historical update ``position += thickness * direction``.
+
 ``HomogeneousPropagation`` follows the straight ray to the exit geometry. It
 adds ``abs(t * n)`` to ``rays.opd`` and applies the material extinction
 coefficient with
