@@ -146,17 +146,11 @@ class GradientMaterial(BaseMaterial):
             + self.nz3 * z_relative**3
         )
         radial_gradient = (
-            2 * self.nr2
-            + 4 * self.nr4 * radial_squared
-            + 6 * self.nr6 * radial_fourth
+            2 * self.nr2 + 4 * self.nr4 * radial_squared + 6 * self.nr6 * radial_fourth
         )
         gradient_x = radial_gradient * x
         gradient_y = radial_gradient * y
-        gradient_z = (
-            self.nz1
-            + 2 * self.nz2 * z_relative
-            + 3 * self.nz3 * z_relative**2
-        )
+        gradient_z = self.nz1 + 2 * self.nz2 * z_relative + 3 * self.nz3 * z_relative**2
         return index, gradient_x, gradient_y, gradient_z
 
     def to_dict(self):
