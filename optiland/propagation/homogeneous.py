@@ -40,7 +40,13 @@ class HomogeneousPropagation(BasePropagationModel):
         """
         t = exit_geometry.distance(rays)
         direction_norm = be.sqrt(rays.L**2 + rays.M**2 + rays.N**2)
-        geometric_path = be.abs(t) * direction_norm
+        safe_t = be.where(be.isfinite(t), t, be.zeros_like(t))
+        safe_direction_norm = be.where(
+            be.isfinite(direction_norm) & (direction_norm > 0),
+            direction_norm,
+            be.zeros_like(direction_norm),
+        )
+        geometric_path = be.abs(safe_t) * safe_direction_norm
         index = self.material.n(rays.w)
         extinction = self.material.k(rays.w)
         valid = (
@@ -66,14 +72,25 @@ class HomogeneousPropagation(BasePropagationModel):
             -4 * be.pi * safe_extinction * geometric_path * 1e3 / safe_wavelength
         )
         nan_values = be.full_like(rays.x, be.nan)
-        rays.x = be.where(valid, rays.x + t * rays.L, nan_values)
-        rays.y = be.where(valid, rays.y + t * rays.M, nan_values)
-        rays.z = be.where(valid, rays.z + t * rays.N, nan_values)
+        safe_l = be.where(be.isfinite(rays.L), rays.L, be.zeros_like(rays.L))
+        safe_m = be.where(be.isfinite(rays.M), rays.M, be.zeros_like(rays.M))
+        safe_n = be.where(be.isfinite(rays.N), rays.N, be.zeros_like(rays.N))
+        rays.x = be.where(valid, rays.x + safe_t * safe_l, nan_values)
+        rays.y = be.where(valid, rays.y + safe_t * safe_m, nan_values)
+        rays.z = be.where(valid, rays.z + safe_t * safe_n, nan_values)
         rays.opd = be.where(valid, rays.opd + safe_index * geometric_path, nan_values)
         rays.i = be.where(valid, rays.i * attenuation, be.zeros_like(rays.i))
 
-        if not rays.is_normalized:
-            rays.normalize()
+        safe_direction_norm = be.where(
+            direction_norm > 0, direction_norm, be.ones_like(direction_norm)
+        )
+        normalized_l = rays.L / safe_direction_norm
+        normalized_m = rays.M / safe_direction_norm
+        normalized_n = rays.N / safe_direction_norm
+        rays.L = be.where(valid, normalized_l, nan_values)
+        rays.M = be.where(valid, normalized_m, nan_values)
+        rays.N = be.where(valid, normalized_n, nan_values)
+        rays.is_normalized = True
 
     @classmethod
     def from_dict(cls, d: dict, material: BaseMaterial) -> HomogeneousPropagation:

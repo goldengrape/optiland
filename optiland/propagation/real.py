@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import optiland.backend as be
+from optiland.propagation.grin import GRINPropagation
 
 
 class _FixedDistanceGeometry:
@@ -63,5 +64,27 @@ def propagate_to_image_plane(rays, last_surface) -> None:
     if not be.all(be.isfinite(be.array(thickness))):
         raise ValueError("Image-plane thickness must be finite.")
 
+    interaction_model = getattr(last_surface, "interaction_model", None)
+    if getattr(interaction_model, "is_reflective", False):
+        material = getattr(last_surface, "material_pre", None)
+        if material is None:
+            raise ValueError(
+                "Final image propagation needs material_pre for a reflective "
+                "last surface."
+            )
+    else:
+        material = getattr(last_surface, "material_post", None)
+    if material is None:
+        raise ValueError("Final image propagation needs a valid exit material.")
+
+    propagation_model = material.propagation_model
+    if isinstance(propagation_model, GRINPropagation):
+        if thickness < 0:
+            raise ValueError(
+                "GRIN image-plane propagation requires non-negative thickness."
+            )
+        if be.any(rays.N <= 0):
+            raise ValueError("GRIN image-plane propagation requires positive global N.")
+
     target_geometry = _FixedDistanceGeometry(rays, thickness)
-    last_surface.material_post.propagation_model.propagate(rays, target_geometry)
+    propagation_model.propagate(rays, target_geometry)

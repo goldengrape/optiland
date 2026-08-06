@@ -82,16 +82,10 @@ def test_homogeneous_propagation_uses_physical_path(set_test_backend):
     k_value = 1e-5
     material = IdealMaterial(n=1.5, k=k_value)
 
-    HomogeneousPropagation(material).propagate(
-        basic_rays, Plane(CoordinateSystem())
-    )
+    HomogeneousPropagation(material).propagate(basic_rays, Plane(CoordinateSystem()))
 
-    physical_path = 10.0 * be.sqrt(
-        be.array([0.6**2 + 1.6**2])
-    ) / 1.6
-    expected_intensity = be.exp(
-        -4 * be.pi * k_value * physical_path * 1e3 / 0.55
-    )
+    physical_path = 10.0 * be.sqrt(be.array([0.6**2 + 1.6**2])) / 1.6
+    expected_intensity = be.exp(-4 * be.pi * k_value * physical_path * 1e3 / 0.55)
     assert_allclose(basic_rays.x, be.array([3.75]))
     assert_allclose(basic_rays.z, be.array([0.0]))
     assert_allclose(basic_rays.opd, 1.5 * physical_path)
@@ -122,9 +116,7 @@ def test_homogeneous_propagation_uses_absolute_path_for_reverse_parameter(
         basic_rays, Plane(CoordinateSystem())
     )
 
-    expected_intensity = be.exp(
-        be.array([-4 * be.pi * k_value * 1e3 / 0.55])
-    )
+    expected_intensity = be.exp(be.array([-4 * be.pi * k_value * 1e3 / 0.55]))
     assert_allclose(basic_rays.z, be.array([0.0]))
     assert_allclose(basic_rays.opd, be.array([1.5]))
     assert_allclose(basic_rays.i, expected_intensity)
@@ -147,3 +139,27 @@ def test_homogeneous_propagation_normalizes_rays(set_test_backend):
     assert basic_rays.is_normalized is True
     magnitude = be.sqrt(basic_rays.L**2 + basic_rays.M**2 + basic_rays.N**2)
     assert_allclose(magnitude, be.array([1.0]))
+
+
+def test_homogeneous_failure_invalidates_direction(set_test_backend):
+    """An invalid homogeneous ray has no usable direction after failure."""
+    rays = RealRays(
+        x=[0.0],
+        y=[0.0],
+        z=[-1.0],
+        L=[0.0],
+        M=[0.0],
+        N=[0.0],
+        intensity=[1.0],
+        wavelength=[0.55],
+    )
+
+    HomogeneousPropagation(IdealMaterial(n=1.5)).propagate(
+        rays, Plane(CoordinateSystem())
+    )
+
+    assert_allclose(rays.i, be.array([0.0]))
+    assert not bool(be.to_numpy(be.isfinite(rays.L))[0])
+    assert not bool(be.to_numpy(be.isfinite(rays.M))[0])
+    assert not bool(be.to_numpy(be.isfinite(rays.N))[0])
+    assert not bool(be.to_numpy(be.isfinite(rays.opd))[0])
