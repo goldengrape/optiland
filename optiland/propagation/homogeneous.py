@@ -39,23 +39,39 @@ class HomogeneousPropagation(BasePropagationModel):
             exit_geometry: The geometry at which propagation terminates.
         """
         t = exit_geometry.distance(rays)
-        rays.x = rays.x + t * rays.L
-        rays.y = rays.y + t * rays.M
-        rays.z = rays.z + t * rays.N
-        rays.opd = rays.opd + be.abs(t * self.material.n(rays.w))
+        direction_norm = be.sqrt(rays.L**2 + rays.M**2 + rays.N**2)
+        geometric_path = be.abs(t) * direction_norm
+        index = self.material.n(rays.w)
+        extinction = self.material.k(rays.w)
+        valid = (
+            be.isfinite(t)
+            & be.isfinite(rays.x)
+            & be.isfinite(rays.y)
+            & be.isfinite(rays.z)
+            & be.isfinite(direction_norm)
+            & (direction_norm > 0)
+            & be.isfinite(geometric_path)
+            & be.isfinite(index)
+            & (index > 0)
+            & be.isfinite(extinction)
+            & (extinction >= 0)
+            & be.isfinite(rays.w)
+            & (rays.w > 0)
+            & be.isfinite(rays.opd)
+        )
+        safe_index = be.where(valid, index, be.ones_like(index))
+        safe_extinction = be.where(valid, extinction, be.zeros_like(extinction))
+        safe_wavelength = be.where(valid, rays.w, be.ones_like(rays.w))
+        attenuation = be.exp(
+            -4 * be.pi * safe_extinction * geometric_path * 1e3 / safe_wavelength
+        )
+        nan_values = be.full_like(rays.x, be.nan)
+        rays.x = be.where(valid, rays.x + t * rays.L, nan_values)
+        rays.y = be.where(valid, rays.y + t * rays.M, nan_values)
+        rays.z = be.where(valid, rays.z + t * rays.N, nan_values)
+        rays.opd = be.where(valid, rays.opd + safe_index * geometric_path, nan_values)
+        rays.i = be.where(valid, rays.i * attenuation, be.zeros_like(rays.i))
 
-        # Handle absorption based on the material's extinction coefficient k
-        k = self.material.k(rays.w)
-
-        # Only apply attenuation if there is a non-zero extinction coefficient
-        if be.any(k > 0):
-            # The absorption coefficient alpha is given by 4 * pi * k / lambda
-            alpha = 4 * be.pi * k / rays.w
-            # Intensity loss is I = I_0 * exp(-alpha * z)
-            # Distance t is in mm; wavelength w is in um. Convert t to um.
-            rays.i = rays.i * be.exp(-alpha * t * 1e3)
-
-        # normalize, if required
         if not rays.is_normalized:
             rays.normalize()
 

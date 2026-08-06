@@ -19,7 +19,6 @@ def test_homogeneous_propagation_position_update(set_test_backend):
     )
     material = IdealMaterial(n=1.0)  # k=0 by default
     model = HomogeneousPropagation(material)
-    t = 10.0
 
     model.propagate(basic_rays, Plane(CoordinateSystem()))
 
@@ -35,7 +34,6 @@ def test_homogeneous_propagation_no_attenuation_with_k0(set_test_backend):
     )
     material = IdealMaterial(n=1.0, k=0.0)
     model = HomogeneousPropagation(material)
-    t = 10.0
 
     initial_intensity = be.copy(basic_rays.i)
     model.propagate(basic_rays, Plane(CoordinateSystem()))
@@ -66,6 +64,70 @@ def test_homogeneous_propagation_attenuation_with_k_gt_0(set_test_backend):
     expected_intensity = initial_intensity * be.exp(-alpha * t * 1e3)
 
     assert_allclose(basic_rays.i, be.array([expected_intensity]))
+
+
+def test_homogeneous_propagation_uses_physical_path(set_test_backend):
+    """OPD and absorption use geometric length for non-unit directions."""
+    basic_rays = RealRays(
+        x=[0.0],
+        y=[0.0],
+        z=[-10.0],
+        L=[0.6],
+        M=[0.0],
+        N=[1.6],
+        intensity=[1.0],
+        wavelength=[0.55],
+    )
+    basic_rays.is_normalized = False
+    k_value = 1e-5
+    material = IdealMaterial(n=1.5, k=k_value)
+
+    HomogeneousPropagation(material).propagate(
+        basic_rays, Plane(CoordinateSystem())
+    )
+
+    physical_path = 10.0 * be.sqrt(
+        be.array([0.6**2 + 1.6**2])
+    ) / 1.6
+    expected_intensity = be.exp(
+        -4 * be.pi * k_value * physical_path * 1e3 / 0.55
+    )
+    assert_allclose(basic_rays.x, be.array([3.75]))
+    assert_allclose(basic_rays.z, be.array([0.0]))
+    assert_allclose(basic_rays.opd, 1.5 * physical_path)
+    assert_allclose(basic_rays.i, expected_intensity)
+    assert_allclose(
+        be.sqrt(basic_rays.L**2 + basic_rays.M**2 + basic_rays.N**2),
+        be.array([1.0]),
+    )
+
+
+def test_homogeneous_propagation_uses_absolute_path_for_reverse_parameter(
+    set_test_backend,
+):
+    """A negative ray parameter still represents positive physical length."""
+    basic_rays = RealRays(
+        x=[0.0],
+        y=[0.0],
+        z=[1.0],
+        L=[0.0],
+        M=[0.0],
+        N=[1.0],
+        intensity=[1.0],
+        wavelength=[0.55],
+    )
+    k_value = 1e-5
+
+    HomogeneousPropagation(IdealMaterial(n=1.5, k=k_value)).propagate(
+        basic_rays, Plane(CoordinateSystem())
+    )
+
+    expected_intensity = be.exp(
+        be.array([-4 * be.pi * k_value * 1e3 / 0.55])
+    )
+    assert_allclose(basic_rays.z, be.array([0.0]))
+    assert_allclose(basic_rays.opd, be.array([1.5]))
+    assert_allclose(basic_rays.i, expected_intensity)
 
 
 def test_homogeneous_propagation_normalizes_rays(set_test_backend):
