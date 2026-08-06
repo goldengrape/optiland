@@ -10,7 +10,9 @@ Kramer Harrison, 2024
 
 from __future__ import annotations
 
+import copy
 from contextlib import suppress
+from copy import deepcopy
 from functools import cached_property
 from typing import TYPE_CHECKING
 
@@ -49,6 +51,15 @@ class SurfaceGroup:
 
         self.surface_factory = SurfaceFactory(self)
 
+    def __deepcopy__(self, memo: dict) -> SurfaceGroup:
+        cls = self.__class__
+        result = cls.__new__(cls)
+        memo[id(self)] = result
+        for k, v in self.__dict__.items():
+            object.__setattr__(result, k, copy.deepcopy(v, memo))
+        result._rewire_observers()
+        return result
+
     def _update_surface_links(self):
         with suppress(KeyError):
             self.__dict__.pop("surfaces")
@@ -60,28 +71,77 @@ class SurfaceGroup:
                 for idx, surface in enumerate(surfaces[1:]):
                     surface.previous_surface = surfaces[idx]
 
-    def __add__(self, other):
+    def _rewire_observers(self) -> None:
+        """Re-establish material-change callbacks across the surface chain.
+
+        Called after deepcopy so downstream surfaces are notified when an
+        upstream surface's material changes.
+        """
+        for i in range(len(self._surfaces) - 1):
+            self._surfaces[i + 1].subscribe(
+                self._surfaces[i + 1]._on_upstream_material_change
+            )
+
+    def __add__(self, other: SurfaceGroup) -> SurfaceGroup:
         """Add two SurfaceGroup objects together.
 
-        Note that this ignores the image surface of the current group and the object
-        surface of the other group.
+        Drops the image surface of ``self`` (last element) and the object
+        surface of ``other`` (first element), then stitches the remaining
+        surfaces so that ``other``'s first physical surface is placed at the
+        position immediately after ``self``'s last surface (accounting for
+        its thickness).
+
+        ``other`` is never mutated; a deep copy of its surfaces is taken
+        before any coordinate adjustments are applied.
+
+        Note:
+            ``self``'s last surface is treated as the image-plane marker and
+            is dropped from the combined group.  For correct composition,
+            append a flat (radius = ∞) image surface to ``self`` before
+            calling ``__add__``.  If ``self``'s last surface is a real
+            optical element with finite thickness, its propagation space is
+            still honoured via the junction-z calculation even though the
+            surface itself is not retained.
         """
-        # add the offset of the last surface in self to each surface in other
-        offset = self.surfaces[-1].geometry.cs.z if self.surfaces else 0.0
+        # Deep-copy other's surfaces so the original is never mutated and the
+        # combined group does not share mutable objects with other.
+        other_copies = [deepcopy(s) for s in other._surfaces]
 
-        # add object surface distance if finite
-        object_distance = other.surfaces[0].geometry.cs.z
-        if be.isfinite(object_distance):
-            offset = offset - object_distance
+        # Junction z: the position after self's last surface (= self's image plane).
+        # Using last.z + last.thickness correctly handles the case where the last
+        # surface has a finite propagation space before the focal plane.
+        last = self._surfaces[-1]
+        last_z = float(last.geometry.cs.z)
+        last_thickness = last.thickness
+        if hasattr(last_thickness, "item"):
+            last_thickness = last_thickness.item()
 
-        for surf in other.surfaces[1:]:
-            surf.geometry.cs.z = surf.geometry.cs.z + offset
+        if be.isinf(be.array(last_thickness)):
+            junction_z = last_z
+        else:
+            junction_z = last_z + float(last_thickness)
 
-        # remove stop surface from other
-        for surface in other.surfaces:
-            surface.is_stop = False
+        # Compute the global shift for other's surfaces so that other[0]
+        # (the object plane) coincides with junction_z.
+        object_distance = float(other_copies[0].geometry.cs.z)
+        if be.isfinite(be.array(object_distance)):
+            offset = junction_z - object_distance
+        else:
+            offset = junction_z
 
-        return SurfaceGroup(self._surfaces[:-1] + other._surfaces[1:])
+        # Shift other's physical surfaces (index 1 onwards) into the global frame.
+        for surf in other_copies[1:]:
+            surf.geometry.cs.z = be.array(float(surf.geometry.cs.z) + offset)
+
+        # Remove stop from other if self already has one (preserving self's stop).
+        # Otherwise, we keep other's stop surface as the system stop.
+        self_has_stop = any(surf.is_stop for surf in self._surfaces)
+        if self_has_stop:
+            for surface in other_copies:
+                surface.is_stop = False
+
+        # Drop self's image surface (last) and other's object surface (first).
+        return SurfaceGroup(self._surfaces[:-1] + other_copies[1:])
 
     @cached_property
     def surfaces(self):
@@ -183,12 +243,22 @@ class SurfaceGroup:
             if surface.is_stop:
                 return index
 
-        raise ValueError("No stop surface found.")
+        raise ValueError(
+            "No stop surface found. Exactly one surface must be marked as "
+            "the aperture stop, either by passing is_stop=True to "
+            "lens.add_surface(...) or by setting "
+            "lens.surface_group.stop_index = <index>."
+        )
 
     @stop_index.setter
     def stop_index(self, index: int):
         if index < 1 or index > len(self.surfaces) - 2:
-            raise ValueError("Index out of range")
+            raise ValueError(
+                f"Invalid stop index, got {index}. The stop must be an "
+                f"optical surface, so its index must lie between 1 and "
+                f"{len(self.surfaces) - 2} (index 0 is the object surface "
+                f"and index {len(self.surfaces) - 1} is the image surface)."
+            )
         for idx, surf in enumerate(self.surfaces):
             surf.is_stop = index == idx
 
@@ -209,7 +279,11 @@ class SurfaceGroup:
     def total_track(self):
         """float: the total track length of the system"""
         if self.num_surfaces < 2:
-            raise ValueError("Not enough surfaces to calculate total track.")
+            raise ValueError(
+                f"Cannot compute the total track: the system has "
+                f"{self.num_surfaces} surface(s), and at least 2 are "
+                "required. Add surfaces with lens.add_surface(...)."
+            )
         z = self.positions[1:]
         return be.max(z) - be.min(z)
 
@@ -291,7 +365,11 @@ class SurfaceGroup:
         """
         if new_surface is None:
             if index is None:
-                raise ValueError("Must define index when defining surface.")
+                raise ValueError(
+                    "No index was given for the new surface. Pass the "
+                    "position it should occupy, e.g. "
+                    "lens.add_surface(index=1, radius=50, thickness=5)."
+                )
 
             new_surface = self.surface_factory.create_surface(
                 surface_type,
@@ -312,15 +390,24 @@ class SurfaceGroup:
             index = len(self._surfaces) - 1
         else:
             if index < 0:
-                raise IndexError(f"Index {index} cannot be negative.")
+                raise IndexError(
+                    f"Cannot add a surface at index {index}: surface indices "
+                    "are non-negative, counting from the object surface at "
+                    "index 0."
+                )
             if index > len(self._surfaces):
                 raise IndexError(
-                    f"Index {index} is out of bounds for insertion. "
-                    f"Max index for insertion is {len(self._surfaces)} (to append)."
+                    f"Cannot add a surface at index {index}: the system "
+                    f"currently has {len(self._surfaces)} surface(s), so the "
+                    f"highest valid index is {len(self._surfaces)}. Surfaces "
+                    "must be added in order, starting with the object "
+                    "surface at index 0."
                 )
             if index == 0 and len(self.surfaces) > 0:
                 raise ValueError(
-                    "Surface index cannot be zero after first surface is created."
+                    "Cannot add a surface at index 0: index 0 is the object "
+                    "surface and it already exists. Insert at index 1 or "
+                    "later, or remove the existing object surface first."
                 )
 
             self._surfaces.insert(index, new_surface)
@@ -451,9 +538,12 @@ class SurfaceGroup:
                         f"thickness at surface {start_index - 1}"
                     )
 
-                new_z = prev_surface.geometry.cs.z + thickness
+                prev_z = prev_surface.geometry.cs.z
+                if hasattr(prev_z, "item"):
+                    prev_z = prev_z.item()
+                new_z = float(prev_z) + thickness
 
-            current_surface.geometry.cs.z = be.array(new_z)
+            current_surface.geometry.cs.z = be.array(float(new_z))
 
     def flip(
         self,

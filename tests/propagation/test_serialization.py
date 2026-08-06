@@ -5,6 +5,7 @@ instances can be serialized to a dictionary and deserialized back into
 fully functional objects, including the correct resolution of all
 internal dependencies.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -13,6 +14,7 @@ import yaml
 from optiland.coordinate_system import CoordinateSystem
 from optiland.geometries.standard import StandardGeometry
 from optiland.materials.abbe import AbbeMaterial
+from optiland.materials.gradient import GradientMaterial
 from optiland.materials.ideal import IdealMaterial
 from optiland.materials.material_file import MaterialFile
 from optiland.optic.optic import Optic
@@ -21,18 +23,22 @@ from optiland.propagation.homogeneous import HomogeneousPropagation
 from optiland.surfaces.standard_surface import Surface
 
 # --- Test Cases ---
-# Each tuple defines a test scenario: (material_instance, expected_propagation_model_class)
+# Each tuple defines a material and expected propagation model class.
 
 # Case 1: IdealMaterial with the default HomogeneousPropagation model.
 case_ideal_default = (IdealMaterial(n=1.5, k=0.1), HomogeneousPropagation)
 
-# Case 2: IdealMaterial explicitly assigned a GRINPropagation model.
-grin_material = IdealMaterial(n=1.6)
-grin_material.propagation_model = GRINPropagation()
-case_ideal_grin = (grin_material, GRINPropagation)
+# Case 2: GradientMaterial with its Gradient 3 propagation model.
+case_gradient = (
+    GradientMaterial(n0=1.6, nr2=0.01, step_size=0.02),
+    GRINPropagation,
+)
 
 # Case 3: AbbeMaterial with the default HomogeneousPropagation model.
-case_abbe_default = (AbbeMaterial(n=1.5168, abbe=64.17, model="polynomial"), HomogeneousPropagation)
+case_abbe_default = (
+    AbbeMaterial(n=1.5168, abbe=64.17, model="polynomial"),
+    HomogeneousPropagation,
+)
 
 
 # --- Helper Function for File-Based Materials ---
@@ -61,7 +67,7 @@ def create_dummy_material_file(tmp_path):
     "material, expected_model_class",
     [
         case_ideal_default,
-        case_ideal_grin,
+        case_gradient,
         case_abbe_default,
         # More test cases can be easily added here.
     ],

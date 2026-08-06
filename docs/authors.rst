@@ -28,7 +28,7 @@ We sincerely appreciate the contributions of the following individuals, whose ef
 - **Robert Moerland** (`GitHub <https://github.com/rjmoerland>`_)
 - **Littie28** (`GitHub <https://github.com/Littie28>`_)
 - **Hsoj** (`GitHub <https://github.com/Hhsoj>`_)
-- **C.R Vasudev Varma** (`GitHub <https://github.com/v4sud3v>`_)
+- **C.R. Vasudev Varma** (`GitHub <https://github.com/v4sud3v>`_)
 - **Melquiades Xiong** (`GitHub <https://github.com/Xiong-Ziyi>`_)
 - **Scott Paine** (`GitHub <https://github.com/scottpaine>`_)
 - **Renato Ferracini Alves** (`GitHub <https://github.com/RFerraciniAlves>`_)
@@ -36,6 +36,17 @@ We sincerely appreciate the contributions of the following individuals, whose ef
 - **cyberstudio10** (`GitHub <https://github.com/cyberstudio10>`_)
 - **lutzerb** (`GitHub <https://github.com/lutzerb>`_)
 - **Jan-Willem Beenakker** (`GitHub <https://github.com/jwmbeenakker>`_)
+- **RayPragma** (`GitHub <https://github.com/RayPragma>`_)
+- **Doron Behar** (`GitHub <https://github.com/doronbehar>`_)
+- **Ayachi Padmanabh Mishra** (`GitHub <https://github.com/AyachiMishra>`_)
+- **somnus-J-307** (`GitHub <https://github.com/somnus-J-307>`_)
+- **Nikita Vladimirov** (`GitHub <https://github.com/nvladimus>`_)
+- **Michele Castriotta** (`GitHub <https://github.com/mikics>`_)
+- **Abu Hossain Foysal** (`GitHub <https://github.com/ahfoysal>`_)
+- **Georg Ramer** (`GitHub <https://github.com/GeorgRamer>`_)
+- **Sanjay Santhanam** (`GitHub <https://github.com/Sanjays2402>`_)
+- **Ashish Verma** (`GitHub <https://github.com/ashishv-git>`_)
+- **Anthony Beaucamp** (`GitHub <https://github.com/8bit-Dude>`_)
 
 
 Your contributions, whether in the form of code, documentation, feedback, or discussions, are what make **Optiland** better for everyone.

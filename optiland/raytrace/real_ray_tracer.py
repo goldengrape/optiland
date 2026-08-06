@@ -13,14 +13,16 @@ from typing import TYPE_CHECKING
 
 import optiland.backend as be
 from optiland.distribution import create_distribution
+from optiland.propagation.real import propagate_to_image_plane
 from optiland.rays import PolarizedRays, RayGenerator
+from optiland.raytrace.base import BaseRayTracer
 
 if TYPE_CHECKING:
     from optiland._types import DistributionType
     from optiland.distribution import BaseDistribution
 
 
-class RealRayTracer:
+class RealRayTracer(BaseRayTracer):
     """Class to trace real rays through an optical system
 
     This class is responsible for building rays (via a ray generator) and tracing these
@@ -31,7 +33,7 @@ class RealRayTracer:
     """
 
     def __init__(self, optic):
-        self.optic = optic
+        super().__init__(optic)
         self.ray_generator = RayGenerator(optic)
         self.ray_aiming_config = {
             "mode": "paraxial",
@@ -105,9 +107,7 @@ class RealRayTracer:
         # Propagate to the image surface
         if self.optic.image_surface:
             last_surface = self.optic.surfaces[-1]
-            last_surface.material_post.propagation_model.propagate(
-                rays, last_surface.thickness
-            )
+            propagate_to_image_plane(rays, last_surface)
 
         if isinstance(rays, PolarizedRays):
             rays.update_intensity(self.optic.polarization_state)
@@ -144,9 +144,7 @@ class RealRayTracer:
 
         # Propagate to the image surface
         last_surface = self.optic.surfaces[-1]
-        last_surface.material_post.propagation_model.propagate(
-            rays, last_surface.thickness
-        )
+        propagate_to_image_plane(rays, last_surface)
 
         # update intensity
         self.optic.surfaces.intensity[-1, :] = rays.i
@@ -169,7 +167,10 @@ class RealRayTracer:
         valid_y = be.all((y >= -1) & (y <= 1))
         if not (valid_x and valid_y):
             raise ValueError(
-                f"Normalized {coord_type} coordinates must be within (-1, 1)"
+                f"Normalized {coord_type} coordinates must lie within "
+                f"[-1, 1], got x={x!r}, y={y!r}. These are normalized "
+                f"coordinates: {coord_type} extremes are +/-1, not physical "
+                "units."
             )
 
     def _validate_array_size(self, *arrays):

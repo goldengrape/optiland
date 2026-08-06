@@ -1,109 +1,109 @@
-# path: optiland/propagation/homogeneous.py
+"""Homogeneous, straight-line propagation model.
 
-"""
-Implements the standard straight-line propagation model for homogeneous media.
-
-This module provides the default propagation behavior for rays traveling through
-a medium with a uniform refractive index.
+Kramer Harrison, 2025
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-import optiland.backend as be
+from optiland import backend as be
 from optiland.propagation.base import BasePropagationModel
 
 if TYPE_CHECKING:
+    from optiland.geometries.base import BaseGeometry
     from optiland.materials.base import BaseMaterial
-    from optiland.rays import RealRays
-    from optiland.surfaces.base import BaseSurface
+    from optiland.rays.real_rays import RealRays
 
 
 class HomogeneousPropagation(BasePropagationModel):
-    """
-    Handles ray propagation in a straight line through a homogeneous,
-    isotropic medium.
-    """
+    """Propagates rays in a straight line through a homogeneous medium."""
 
-    def __init__(self, material: "BaseMaterial" | None = None) -> None:
-        """
-        Initializes the HomogeneousPropagation model.
-        
+    def __init__(self, material: BaseMaterial):
+        """Initializes the HomogeneousPropagation model.
+
         Args:
-            material: The parent material instance.
+            material: A reference to the parent material instance, used to
+                query for properties like the extinction coefficient k.
         """
         self.material = material
 
-    def propagate(
-        self,
-        rays_in: "RealRays",
-        surface_in_or_distance: "BaseSurface | Any",
-        surface_out: "BaseSurface | None" = None,
-    ) -> "RealRays":
+    def propagate(self, rays: RealRays, exit_geometry: BaseGeometry) -> None:
+        """Propagate the rays in a straight line to exit_geometry.
+
+        This implements straight-line propagation and accounts for material
+        absorption (attenuation). The ray's state is modified in-place.
+
+        Args:
+            rays: The rays object to be propagated.
+            exit_geometry: The geometry at which propagation terminates.
         """
-        Propagates rays through a homogeneous medium.
+        t = exit_geometry.distance(rays)
+        direction_norm = be.sqrt(rays.L**2 + rays.M**2 + rays.N**2)
+        safe_t = be.where(be.isfinite(t), t, be.zeros_like(t))
+        safe_direction_norm = be.where(
+            be.isfinite(direction_norm) & (direction_norm > 0),
+            direction_norm,
+            be.zeros_like(direction_norm),
+        )
+        geometric_path = be.abs(safe_t) * safe_direction_norm
+        index = self.material.n(rays.w)
+        extinction = self.material.k(rays.w)
+        valid = (
+            be.isfinite(t)
+            & be.isfinite(rays.x)
+            & be.isfinite(rays.y)
+            & be.isfinite(rays.z)
+            & be.isfinite(direction_norm)
+            & (direction_norm > 0)
+            & be.isfinite(geometric_path)
+            & be.isfinite(index)
+            & (index > 0)
+            & be.isfinite(extinction)
+            & (extinction >= 0)
+            & be.isfinite(rays.w)
+            & (rays.w > 0)
+            & be.isfinite(rays.opd)
+        )
+        safe_index = be.where(valid, index, be.ones_like(index))
+        safe_extinction = be.where(valid, extinction, be.zeros_like(extinction))
+        safe_wavelength = be.where(valid, rays.w, be.ones_like(rays.w))
+        attenuation = be.exp(
+            -4 * be.pi * safe_extinction * geometric_path * 1e3 / safe_wavelength
+        )
+        nan_values = be.full_like(rays.x, be.nan)
+        safe_l = be.where(be.isfinite(rays.L), rays.L, be.zeros_like(rays.L))
+        safe_m = be.where(be.isfinite(rays.M), rays.M, be.zeros_like(rays.M))
+        safe_n = be.where(be.isfinite(rays.N), rays.N, be.zeros_like(rays.N))
+        rays.x = be.where(valid, rays.x + safe_t * safe_l, nan_values)
+        rays.y = be.where(valid, rays.y + safe_t * safe_m, nan_values)
+        rays.z = be.where(valid, rays.z + safe_t * safe_n, nan_values)
+        rays.opd = be.where(valid, rays.opd + safe_index * geometric_path, nan_values)
+        rays.i = be.where(valid, rays.i * attenuation, be.zeros_like(rays.i))
 
-        The method accepts both the upstream distance-based contract
-        ``propagate(rays, t)`` and the GRIN-oriented surface contract
-        ``propagate(rays, surface_in, surface_out)``. In both cases it mutates
-        and returns ``rays_in``.
-
-        Returns:
-            The modified `rays_in` object itself, allowing for method chaining.
-        """
-        if surface_out is None:
-            distance = surface_in_or_distance
-            medium = self.material
-            update_opd = False
-            force_normalize = False
-        else:
-            surface_in = surface_in_or_distance
-            medium = surface_in.material_post
-            update_opd = True
-            force_normalize = True
-
-            # Calculate the geometric distance to the exit surface.
-            surface_out.geometry.localize(rays_in)
-            distance = surface_out.geometry.distance(rays_in)
-            surface_out.geometry.globalize(rays_in)
-
-        self._propagate_distance(rays_in, distance, medium, update_opd, force_normalize)
-        return rays_in
-
-    def _propagate_distance(
-        self,
-        rays_in: "RealRays",
-        distance: Any,
-        medium: "BaseMaterial",
-        update_opd: bool,
-        force_normalize: bool,
-    ) -> None:
-        """Propagate rays in-place by a known geometric distance."""
-        if medium is None:
-            raise ValueError("HomogeneousPropagation requires a material.")
-
-        # Use out-of-place assignments for PyTorch autograd compatibility.
-        rays_in.x = rays_in.x + distance * rays_in.L
-        rays_in.y = rays_in.y + distance * rays_in.M
-        rays_in.z = rays_in.z + distance * rays_in.N
-
-        if update_opd:
-            rays_in.opd = rays_in.opd + medium.n(rays_in.w) * distance
-
-        k = medium.k(rays_in.w)
-        if be.any(k > 0):
-            alpha = 4 * be.pi * k / (rays_in.w + 1e-12)
-            rays_in.i = rays_in.i * be.exp(-alpha * distance * 1e3)
-
-        if force_normalize or not rays_in.is_normalized:
-            rays_in.normalize()
+        safe_direction_norm = be.where(
+            direction_norm > 0, direction_norm, be.ones_like(direction_norm)
+        )
+        normalized_l = rays.L / safe_direction_norm
+        normalized_m = rays.M / safe_direction_norm
+        normalized_n = rays.N / safe_direction_norm
+        rays.L = be.where(valid, normalized_l, nan_values)
+        rays.M = be.where(valid, normalized_m, nan_values)
+        rays.N = be.where(valid, normalized_n, nan_values)
+        rays.is_normalized = True
 
     @classmethod
-    def from_dict(
-        cls, d: dict[str, Any], material: "BaseMaterial"
-    ) -> "HomogeneousPropagation":
-        """
-        Creates a HomogeneousPropagation model from a dictionary.
+    def from_dict(cls, d: dict, material: BaseMaterial) -> HomogeneousPropagation:
+        """Creates a HomogeneousPropagation model from a dictionary.
+
+        This method is called by the parent material during its own
+        deserialization process to resolve dependencies.
+
+        Args:
+            d: The dictionary representation of the model.
+            material: The parent material instance.
+
+        Returns:
+            An instance of the HomogeneousPropagation model.
         """
         return cls(material=material)

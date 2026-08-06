@@ -18,7 +18,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from optiland.fields import ParaxialImageHeightField
+import optiland.backend as be
+from optiland.fields import ObjectHeightField, ParaxialImageHeightField
 from optiland.raytrace.paraxial_ray_tracer import ParaxialRayTracer
 
 if TYPE_CHECKING:
@@ -204,7 +205,16 @@ class Paraxial:
         return self.F2() - self.f1()
 
     def EPL(self) -> ScalarOrArray:
-        """Calculate the entrance pupil location (EPL) in global coordinates.
+        """Calculate the entrance pupil location (EPL).
+
+        This value is relative to the first physical surface (index 1),
+        matching the convention of other first-order quantities on this
+        class (``XPL`` is relative to the image surface, ``N1anti`` /
+        ``N2anti`` relative to their respective reference surfaces). The
+        prescription report and the ``EPL`` optimization operand both
+        surface this value as-is. Call sites that need a global z (object
+        space, surface positions, ray launch points) should call
+        :meth:`entrance_pupil_z` instead.
 
         Returns:
             Entrance pupil position relative to the first surface
@@ -213,7 +223,11 @@ class Paraxial:
         """
         stop_index = self.surfaces.stop_index
         if stop_index == 1:
-            return self.surfaces.positions[1, 0]
+            # Entrance pupil coincides with surface 1, so its location in
+            # surface 1's local frame is zero. (The earlier ``positions[1, 0]``
+            # return here mixed conventions — it agreed with the relative
+            # convention only when surface 1 was at the origin.)
+            return be.array(0.0)
 
         y0 = 0
         u0 = 0.1
@@ -228,6 +242,19 @@ class Paraxial:
         loc_relative = y[-1] / u[-1]
         return loc_relative[0]
 
+    def entrance_pupil_z(self) -> ScalarOrArray:
+        """Entrance pupil location as a global z coordinate.
+
+        ``EPL()`` returns a value relative to the first physical surface (per
+        the documented convention). Call sites that mix the pupil location
+        with other global coordinates (object z, surface positions, ray
+        launch points) should use this helper so the conversion lives in one
+        place. Issue #613 was caused by call sites silently assuming EPL was
+        global; routing them through this helper makes the convention
+        explicit at the boundary.
+        """
+        return self.EPL() + self.surfaces.positions[1, 0]
+
     def EPD(self) -> ScalarOrArray:
         """Calculate the entrance pupil diameter (EPD).
 
@@ -236,7 +263,11 @@ class Paraxial:
 
         """
         if self.optic.aperture is None:
-            raise ValueError("No aperture is defined on the optical system.")
+            raise ValueError(
+                "No aperture is defined on the optical system, so the pupil "
+                "size is unknown. Set one with "
+                'lens.set_aperture(aperture_type="EPD", value=25).'
+            )
 
         wavelength = self.optic.primary_wavelength
         return self.optic.aperture.compute_epd(self, wavelength)
@@ -282,7 +313,11 @@ class Paraxial:
 
         """
         if self.optic.aperture is None:
-            raise ValueError("No aperture is defined on the optical system.")
+            raise ValueError(
+                "No aperture is defined on the optical system, so the pupil "
+                "size is unknown. Set one with "
+                'lens.set_aperture(aperture_type="EPD", value=25).'
+            )
         fno = self.optic.aperture.direct_fno()
         if fno is not None:
             return fno
@@ -329,15 +364,18 @@ class Paraxial:
         obj_z = self.surfaces.positions[1] - 10  # 10 mm before first surface
 
         if self.optic.object_surface is None:
-            # TODO: make some nice error message
-            raise ValueError()
+            raise ValueError(
+                "No object surface is defined on the optical system. The marginal "
+                "ray starts at the object, so an object surface is required. Add "
+                "one with `optic.add_surface(index=0, ...)`."
+            )
 
         if self.optic.object_surface.is_infinite:
             ya = EPD / 2
             ua = 0
         else:
             obj_z = self.optic.object_surface.geometry.cs.z
-            z = self.EPL() - obj_z
+            z = self.entrance_pupil_z() - obj_z
             ya = 0
             ua = EPD / (2 * z)
 
@@ -378,12 +416,23 @@ class Paraxial:
         y_obj_unit = y_rev_unit[-1]
         u_obj_unit = u_rev_unit[-1]
 
-        # Scale based on field definition
-        if self.optic.fields.field_definition is None:
-            # TODO: make some nice error message
-            raise ValueError()
+        field_definition = self.optic.fields.field_definition
+        if not self.optic.object_surface.is_infinite and isinstance(
+            field_definition, ObjectHeightField
+        ):
+            first_surface_z = self.surfaces.positions[1, 0]
+            object_z = self.optic.object_surface.geometry.cs.z
+            y_obj_unit = y_obj_unit + (first_surface_z - object_z) * u_obj_unit
 
-        scaling_factor = self.optic.fields.field_definition.scale_chief_ray_for_field(
+        # Scale based on field definition
+        if field_definition is None:
+            raise ValueError(
+                "No field definition is set on the optical system. The chief ray "
+                "is scaled by the field, so a field type is required. Set one with "
+                '`optic.fields.set_type(...)`, e.g. "angle" or "object_height".'
+            )
+
+        scaling_factor = field_definition.scale_chief_ray_for_field(
             self.optic, y_obj_unit, u_obj_unit, y_img_unit
         )
 
@@ -398,9 +447,8 @@ class Paraxial:
             # For infinite conjugates, chief ray is defined by angle in object space.
             # We find its height at the first surface by propagating from the EPL,
             # where its height is zero.
-            EPL = self.EPL()
             z_surf1 = self.surfaces.positions[1, 0]
-            y1_start = u_obj_start * (z_surf1 - EPL)
+            y1_start = u_obj_start * (z_surf1 - self.entrance_pupil_z())
             u1_start = u_obj_start
             z1_start = z_surf1
             return self.trace_generic(y1_start, u1_start, z1_start, wavelength)

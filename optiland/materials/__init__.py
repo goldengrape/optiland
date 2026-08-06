@@ -1,4 +1,3 @@
-# path: optiland/materials/__init__.py
 """This package defines material types used in Optiland, including ideal
 materials, materials based on Abbe numbers, and materials loaded from
 refractiveindex.info data files."""
@@ -7,10 +6,12 @@ from __future__ import annotations
 
 from .abbe import AbbeMaterial, AbbeMaterialE
 from .base import BaseMaterial
+from .catalog import MaterialCatalog
+from .gradient import GradientMaterial
 from .ideal import IdealMaterial
 from .material import Material
 from .material_file import MaterialFile
-from .gradient_material import GradientMaterial  # Add this line
+from .material_spec import MatchPolicy, MaterialSpec
 from .material_utils import (
     downsample_glass_map,
     find_closest_glass,
@@ -20,6 +21,8 @@ from .material_utils import (
     plot_glass_map,
     plot_nk,
 )
+from .registry import MaterialRegistry
+from .warnings import OptilandMaterialWarning
 
 __all__ = [
     # From abbe.py
@@ -28,13 +31,17 @@ __all__ = [
     # From base.py
     "BaseMaterial",
     # From ideal.py
+    "GradientMaterial",
     "IdealMaterial",
     # From material.py
     "Material",
     # From material_file.py
     "MaterialFile",
-    # From gradient_material.py
-    "GradientMaterial",  # And add this line
+    # From catalog.py
+    "MaterialCatalog",
+    # From material_spec.py
+    "MatchPolicy",
+    "MaterialSpec",
     # From material_utils.py
     "downsample_glass_map",
     "get_nd_vd",
@@ -42,5 +49,9 @@ __all__ = [
     "glasses_selection",
     "plot_glass_map",
     "plot_nk",
-    "find_closest_glass",
+    find_closest_glass,
+    # From registry.py
+    "MaterialRegistry",
+    # From warnings.py
+    "OptilandMaterialWarning",
 ]

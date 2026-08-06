@@ -6,6 +6,7 @@ Kramer Harrison, 2025
 from __future__ import annotations
 
 import optiland.backend as be
+from optiland.utils import globalize_coordinates
 
 from .base import BaseFieldDefinition
 
@@ -39,22 +40,38 @@ class AngleField(BaseFieldDefinition):
         if obj.is_infinite:
             EPD = optic.paraxial.EPD()
             offset = self._get_starting_z_offset(optic)
-            x = -be.tan(be.radians(field_x)) * (offset + EPL)
-            y = -be.tan(be.radians(field_y)) * (offset + EPL)
-            z = optic.surfaces.positions[1] - offset
+            d = offset + EPL
+
+            # Past 90 deg, N = cos(theta) is negative, so the launch point
+            # must sit downstream of the pupil (ray runs backward into it)
+            # rather than upstream -- otherwise (L, M, N), which for
+            # infinite conjugates is never refined past this seed, folds
+            # back into (-90, 90) instead of reaching the true angle.
+            theta_total = be.sqrt(field_x**2 + field_y**2)
+            s = be.where(be.cos(be.radians(theta_total)) < 0, -1.0, 1.0)
+
+            z_pupil = optic.paraxial.entrance_pupil_z()
+            x = -s * be.tan(be.radians(field_x)) * d
+            y = -s * be.tan(be.radians(field_y)) * d
+            z = z_pupil - s * d
             x0 = be.array(Px) * EPD / 2 * be.array(vx) + x
             y0 = be.array(Py) * EPD / 2 * be.array(vy) + y
-            z0 = be.full_like(Px, z)
+            z0 = be.zeros_like(Px) + z
         else:
-            z0 = optic.surfaces.positions[0]
-            x0 = -be.tan(be.radians(field_x)) * (EPL - z0)
-            y0 = -be.tan(be.radians(field_y)) * (EPL - z0)
+            dist_to_ep = optic.paraxial.entrance_pupil_z() - optic.surfaces.positions[0]
+            x_local = be.atleast_1d(be.array(-be.tan(be.radians(field_x)) * dist_to_ep))
+            y_local = be.atleast_1d(be.array(-be.tan(be.radians(field_y)) * dist_to_ep))
+            z_local = obj.geometry.sag(x_local, y_local)
+
+            # Globalize the local coordinates
+            x0, y0, z0 = globalize_coordinates(obj, x_local, y_local, z_local)
+
             if be.size(x0) == 1:
-                x0 = be.full_like(Px, x0)
+                x0 = be.full_like(be.atleast_1d(Px), x0)
             if be.size(y0) == 1:
-                y0 = be.full_like(Px, y0)
+                y0 = be.full_like(be.atleast_1d(Px), y0)
             if be.size(z0) == 1:
-                z0 = be.full_like(Px, z0)
+                z0 = be.full_like(be.atleast_1d(Px), z0)
         return x0, y0, z0
 
     def get_paraxial_object_position(self, optic, Hy, y1, EPL):
@@ -113,6 +130,6 @@ class AngleField(BaseFieldDefinition):
             float: The z-coordinate offset relative to the first surface.
 
         """
-        z = optic.surfaces.positions[1:-1]
+        z = optic.surfaces.positions[1:-1] - optic.surfaces.positions[1]
         offset = optic.paraxial.EPD()
         return offset - be.min(z)

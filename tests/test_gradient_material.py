@@ -1,117 +1,158 @@
-"""Unit tests for the GradientMaterial class."""
+"""Tests for the Gradient 3 material."""
+
+from __future__ import annotations
 
 import pytest
-import numpy as np
-from dataclasses import FrozenInstanceError
-import icontract
 
-from optiland.materials.gradient_material import GradientMaterial
+import optiland.backend as be
+from optiland.materials import BaseMaterial, GradientMaterial
+from optiland.propagation import GRINPropagation
 
-
-@pytest.fixture
-def grin_material_radial():
-    """A fixture for a GRIN material with only radial components."""
-    return GradientMaterial(n0=1.5, nr2=0.1, nr4=0.01)
+from .utils import assert_allclose
 
 
-@pytest.fixture
-def grin_material_axial():
-    """A fixture for a GRIN material with only axial components."""
-    return GradientMaterial(n0=1.6, nz1=0.2, nz2=0.05)
+def make_material() -> GradientMaterial:
+    """Create a profile with both radial and axial terms."""
+    return GradientMaterial(
+        n0=1.5,
+        nr2=0.02,
+        nr4=-0.001,
+        nr6=0.0001,
+        nz1=0.03,
+        nz2=-0.004,
+        nz3=0.0005,
+        z_reference=0.2,
+    )
 
 
-def test_gradient_material_initialization():
-    """Test the default and custom initialization of GradientMaterial."""
-    # Test default initialization
-    default_mat = GradientMaterial()
-    assert default_mat.n0 == 1.0
-    assert default_mat.nr2 == 0.0
-    assert default_mat.name == "GRIN Material"
+def test_gradient3_index_and_gradient(set_test_backend):
+    """Verify the polynomial and its analytic gradient."""
+    material = make_material()
+    x = be.array([0.2, -0.4])
+    y = be.array([0.3, 0.1])
+    z = be.array([0.5, -0.1])
 
-    # Test custom initialization
-    custom_mat = GradientMaterial(n0=1.5, nr2=0.1, name="Custom GRIN")
-    assert custom_mat.n0 == 1.5
-    assert custom_mat.nr2 == 0.1
-    assert custom_mat.name == "Custom GRIN"
+    index, gradient_x, gradient_y, gradient_z = (
+        material.index_and_gradient_at(x, y, z)
+    )
+    z_rel = z - 0.2
+    radius_squared = x**2 + y**2
+    expected_index = (
+        1.5
+        + 0.02 * radius_squared
+        - 0.001 * radius_squared**2
+        + 0.0001 * radius_squared**3
+        + 0.03 * z_rel
+        - 0.004 * z_rel**2
+        + 0.0005 * z_rel**3
+    )
+    radial_gradient = (
+        2 * 0.02 - 4 * 0.001 * radius_squared + 6 * 0.0001 * radius_squared**2
+    )
+    expected_gradient_x = radial_gradient * x
+    expected_gradient_y = radial_gradient * y
+    expected_gradient_z = 0.03 - 2 * 0.004 * z_rel + 3 * 0.0005 * z_rel**2
 
-
-def test_immutability(grin_material_radial):
-    """Test that the GradientMaterial instance is immutable."""
-    with pytest.raises(FrozenInstanceError):
-        grin_material_radial.n0 = 1.6
-
-
-def test_get_index_on_axis(grin_material_radial, grin_material_axial):
-    """Test get_index method at coordinates on the z-axis (x=0, y=0)."""
-    # For radial material, index on-axis should just be n0
-    assert grin_material_radial.get_index(0, 0, 0) == pytest.approx(1.5)
-    assert grin_material_radial.get_index(0, 0, 5) == pytest.approx(1.5)
-
-    # For axial material, index on-axis depends on z
-    assert grin_material_axial.get_index(0, 0, 0) == pytest.approx(1.6)
-    # n = 1.6 + 0.2*z + 0.05*z^2 => 1.6 + 0.2*2 + 0.05*4 = 1.6 + 0.4 + 0.2 = 2.2
-    assert grin_material_axial.get_index(0, 0, 2) == pytest.approx(2.2)
-
-
-def test_get_index_off_axis(grin_material_radial, grin_material_axial):
-    """Test get_index method at off-axis coordinates."""
-    # For radial material, r^2 = 1^2 + 2^2 = 5
-    # n = 1.5 + 0.1*r^2 + 0.01*r^4 = 1.5 + 0.1*5 + 0.01*25 = 1.5 + 0.5 + 0.25 = 2.25
-    assert grin_material_radial.get_index(1, 2, 5) == pytest.approx(2.25)
-
-    # For axial material, index should not depend on r
-    assert grin_material_axial.get_index(1, 2, 0) == pytest.approx(1.6)
+    assert_allclose(index, expected_index)
+    assert_allclose(gradient_x, expected_gradient_x)
+    assert_allclose(gradient_y, expected_gradient_y)
+    assert_allclose(gradient_z, expected_gradient_z)
 
 
-def test_get_gradient_on_axis(grin_material_radial, grin_material_axial):
-    """Test get_gradient method on the z-axis (x=0, y=0)."""
-    # For radial material, gradient on-axis should be zero in x and y
-    grad_radial = grin_material_radial.get_gradient(0, 0, 5)
-    np.testing.assert_allclose(grad_radial, [0, 0, 0])
+def test_gradient3_gradient_matches_finite_difference(set_test_backend):
+    """Check the analytic gradient against central finite differences."""
+    material = make_material()
+    x = be.array([0.2])
+    y = be.array([-0.3])
+    z = be.array([0.4])
+    delta = 1e-6
 
-    # For axial material, gradient on-axis should be zero in x and y
-    # dn/dz = nz1 + 2*nz2*z = 0.2 + 2*0.05*z = 0.2 + 0.1*z
-    # At z=3, dn/dz = 0.2 + 0.3 = 0.5
-    grad_axial = grin_material_axial.get_gradient(0, 0, 3)
-    np.testing.assert_allclose(grad_axial, [0, 0, 0.5])
+    def index_at(x_value, y_value, z_value):
+        return material.index_at(0.55, x_value, y_value, z_value)
 
+    _, gradient_x, gradient_y, gradient_z = material.index_and_gradient_at(x, y, z)
+    finite_x = (index_at(x + delta, y, z) - index_at(x - delta, y, z)) / (2 * delta)
+    finite_y = (index_at(x, y + delta, z) - index_at(x, y - delta, z)) / (2 * delta)
+    finite_z = (index_at(x, y, z + delta) - index_at(x, y, z - delta)) / (2 * delta)
 
-def test_get_gradient_off_axis(grin_material_radial):
-    """Test get_gradient method at off-axis coordinates."""
-    x, y, z = 1, 2, 5
-    r2 = x**2 + y**2  # 5
-
-    # dn/dr2 = nr2 + 2*nr4*r2 = 0.1 + 2*0.01*5 = 0.1 + 0.1 = 0.2
-    # dn/dx = 2*x*dn/dr2 = 2*1*0.2 = 0.4
-    # dn/dy = 2*y*dn/dr2 = 2*2*0.2 = 0.8
-    # dn/dz = 0
-    expected_gradient = [0.4, 0.8, 0.0]
-    calculated_gradient = grin_material_radial.get_gradient(x, y, z)
-    np.testing.assert_allclose(calculated_gradient, expected_gradient)
+    assert_allclose(gradient_x, finite_x, rtol=1e-5, atol=1e-8)
+    assert_allclose(gradient_y, finite_y, rtol=1e-5, atol=1e-8)
+    assert_allclose(gradient_z, finite_z, rtol=1e-5, atol=1e-8)
 
 
-def test_get_index_and_gradient(grin_material_radial):
-    """Test that get_index_and_gradient returns consistent results."""
-    x, y, z = 1, 2, 5
-    index, gradient = grin_material_radial.get_index_and_gradient(x, y, z)
+def test_gradient3_wavelength_independent_and_zero_absorption(set_test_backend):
+    """Verify the MVP's wavelength-independent index and zero absorption."""
+    material = make_material()
+    wavelengths = be.array([0.45, 0.55, 0.65])
+    positions = be.zeros_like(wavelengths)
 
-    expected_index = grin_material_radial.get_index(x, y, z)
-    expected_gradient = grin_material_radial.get_gradient(x, y, z)
-
-    assert index == pytest.approx(expected_index)
-    np.testing.assert_allclose(gradient, expected_gradient)
-
-
-def test_icontract_invariant_violation():
-    """Test that creating a material with non-numeric coefficients raises an error."""
-    with pytest.raises(icontract.errors.ViolationError):
-        GradientMaterial(n0="not a number")
+    assert_allclose(
+        material.index_at(wavelengths, positions, positions, positions),
+        be.full_like(wavelengths, 1.5 - 0.03 * 0.2 - 0.004 * 0.2**2 - 0.0005 * 0.2**3),
+    )
+    assert_allclose(material.k(wavelengths), be.zeros_like(wavelengths))
 
 
-def test_icontract_require_violation(grin_material_radial):
-    """Test that calling methods with invalid inputs raises an error."""
-    with pytest.raises(icontract.errors.ViolationError):
-        grin_material_radial.get_index("a", "b", "c")
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"n0": 0.0},
+        {"n0": 1.5, "step_size": 0.0},
+        {"n0": 1.5, "max_steps": 0},
+        {"n0": 1.5, "surface_tolerance": -1.0},
+        {"n0": 1.5, "k0": -0.1},
+    ],
+)
+def test_gradient3_rejects_invalid_parameters(kwargs):
+    """Invalid construction parameters raise clear errors."""
+    with pytest.raises((TypeError, ValueError)):
+        GradientMaterial(**kwargs)
 
-    with pytest.raises(icontract.errors.ViolationError):
-        grin_material_radial.get_gradient(None, 1, 2)
+
+def test_gradient3_serialization_round_trip(set_test_backend):
+    """Material and propagation model settings survive serialization."""
+    material = make_material()
+    restored = BaseMaterial.from_dict(material.to_dict())
+
+    assert isinstance(restored, GradientMaterial)
+    assert isinstance(restored.propagation_model, GRINPropagation)
+    assert restored.to_dict() == material.to_dict()
+
+
+def test_gradient3_serialization_uses_nested_propagation_settings():
+    """Nested propagation settings are authoritative over legacy top-level keys."""
+    material = GradientMaterial(
+        n0=1.5, step_size=0.02, max_steps=77, surface_tolerance=2e-6
+    )
+    data = material.to_dict()
+    data.update({"step_size": 99.0, "max_steps": 1, "surface_tolerance": 1e-2})
+
+    restored = BaseMaterial.from_dict(data)
+
+    assert restored.step_size == 0.02
+    assert restored.max_steps == 77
+    assert restored.surface_tolerance == 2e-6
+    assert "step_size" not in restored.to_dict()
+    assert "max_steps" not in restored.to_dict()
+    assert "surface_tolerance" not in restored.to_dict()
+
+
+
+def test_gradient_settings_have_one_runtime_source():
+    """Material settings are read through the propagation model."""
+    material = GradientMaterial(
+        n0=1.5, step_size=0.02, max_steps=77, surface_tolerance=2e-6
+    )
+
+    assert material.step_size == material.propagation_model.step_size == 0.02
+    assert material.max_steps == material.propagation_model.max_steps == 77
+    assert (
+        material.surface_tolerance
+        == material.propagation_model.surface_tolerance
+        == 2e-6
+    )
+
+    material.propagation_model.step_size = 0.03
+    assert material.step_size == 0.03
+    with pytest.raises(AttributeError):
+        material.step_size = 0.04
