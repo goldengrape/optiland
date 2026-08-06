@@ -12,7 +12,9 @@ from optiland.geometries.standard import StandardGeometry
 from optiland.materials.gradient import GradientMaterial
 from optiland.materials.ideal import IdealMaterial
 from optiland.propagation.grin import GRINPropagation
+from optiland.rays.paraxial_rays import ParaxialRays
 from optiland.rays.real_rays import RealRays
+from optiland.surfaces.standard_surface import Surface
 from tests.utils import assert_allclose
 
 
@@ -141,6 +143,68 @@ def test_reverse_trace_and_unsupported_frame_raise(set_test_backend):
     shifted_geometry = Plane(CoordinateSystem(x=1.0))
     with pytest.raises(ValueError, match="centered"):
         material.propagation_model.propagate(frame_rays, shifted_geometry)
+
+
+def test_gradient_absorption_uses_geometric_path(set_test_backend):
+    """Constant extinction attenuates intensity over the ray path."""
+    rays = make_rays(z=(-0.5,), direction=(0.0, 0.0, 1.0))
+    material = GradientMaterial(
+        n0=1.5,
+        k0=0.001,
+        step_size=2.0,
+        surface_tolerance=1e-8,
+    )
+    material.propagation_model.propagate(rays, Plane(CoordinateSystem()))
+
+    expected = np.exp(-4.0 * np.pi * 0.001 * 0.5 * 1e3 / 0.55)
+    assert_allclose(rays.i, [expected], rtol=1e-6, atol=1e-12)
+
+
+def test_gradient_step_size_converges(set_test_backend):
+    """Reducing the fixed step changes a smooth trace by a small amount."""
+    coarse = make_rays(z=(-1.0,), x=(0.2,))
+    fine = make_rays(z=(-1.0,), x=(0.2,))
+    coarse_material = GradientMaterial(n0=1.5, nr2=0.2, step_size=0.04)
+    fine_material = GradientMaterial(n0=1.5, nr2=0.2, step_size=0.01)
+    geometry = Plane(CoordinateSystem())
+    coarse_material.propagation_model.propagate(coarse, geometry)
+    fine_material.propagation_model.propagate(fine, geometry)
+
+    assert_allclose(coarse.x, fine.x, atol=2e-5)
+    assert_allclose(coarse.L, fine.L, atol=2e-5)
+    assert_allclose(coarse.opd, fine.opd, atol=2e-5)
+
+
+def test_gradient_index_is_used_at_refractive_boundary(set_test_backend):
+    """A Gradient 3 post-material supplies its local boundary index."""
+    previous = Surface(
+        previous_surface=None,
+        geometry=Plane(CoordinateSystem()),
+        material_post=IdealMaterial(n=1.0),
+    )
+    surface = Surface(
+        previous_surface=previous,
+        geometry=Plane(CoordinateSystem(z=10.0)),
+        material_post=GradientMaterial(n0=1.5, nr2=0.2),
+    )
+    rays = make_rays(z=(0.0, 0.0), x=(0.0, 0.5), direction=(0.2, 0.0, 0.9797959))
+    surface.trace(rays)
+
+    assert abs(float(be.to_numpy(rays.L[0] - rays.L[1]))) > 1e-6
+    assert_allclose(rays.z, [10.0, 10.0], atol=1e-8)
+
+
+def test_surface_paraxial_trace_rejects_gradient_material():
+    """A surface whose pre-material is GRIN rejects paraxial tracing."""
+    surface = Surface(
+        previous_surface=None,
+        geometry=Plane(CoordinateSystem()),
+        material_post=GradientMaterial(n0=1.5),
+    )
+    rays = ParaxialRays(y=[0.0], u=[0.0], z=[-1.0], wavelength=[0.55])
+
+    with pytest.raises(NotImplementedError, match="Paraxial tracing"):
+        surface._trace_paraxial(rays)
 
 
 def test_grin_model_does_not_support_paraxial_propagation():

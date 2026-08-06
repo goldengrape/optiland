@@ -112,6 +112,7 @@ class GRINPropagation(BasePropagationModel):
         failed = be.logical_not(valid)
         active = valid
         optical_path = be.copy(rays.opd)
+        geometric_path = be.zeros_like(optical_path)
 
         for _ in range(self.max_steps):
             if not be.any(active):
@@ -159,6 +160,7 @@ class GRINPropagation(BasePropagationModel):
                     event_py,
                     event_pz,
                     event_opl,
+                    event_length,
                     event_failed,
                 ) = event
                 update_event = crossing & ~event_failed
@@ -172,6 +174,9 @@ class GRINPropagation(BasePropagationModel):
                 optical_path = be.where(
                     update_event, optical_path + event_opl, optical_path
                 )
+                geometric_path = be.where(
+                    update_event, geometric_path + event_length, geometric_path
+                )
                 active = active & ~crossing
 
             update_regular = active & ~invalid_without_exit
@@ -183,6 +188,9 @@ class GRINPropagation(BasePropagationModel):
             pz = be.where(update_regular, candidate_pz, pz)
             optical_path = be.where(
                 update_regular, optical_path + candidate_opl, optical_path
+            )
+            geometric_path = be.where(
+                update_regular, geometric_path + self.step_size, geometric_path
             )
             active = update_regular
 
@@ -198,6 +206,11 @@ class GRINPropagation(BasePropagationModel):
         safe_direction_norm = be.where(
             direction_norm > 0, direction_norm, be.ones_like(direction_norm)
         )
+        safe_wavelength = be.where(rays.w > 0, rays.w, be.ones_like(rays.w))
+        extinction = self.material.k(rays.w)
+        attenuation = be.exp(
+            -4 * be.pi * extinction * geometric_path * 1e3 / safe_wavelength
+        )
         final_l = direction_l / safe_direction_norm
         final_m = direction_m / safe_direction_norm
         final_n = direction_n / safe_direction_norm
@@ -210,7 +223,7 @@ class GRINPropagation(BasePropagationModel):
         rays.M = be.where(failed, nan_x, final_m)
         rays.N = be.where(failed, nan_x, final_n)
         rays.opd = be.where(failed, nan_x, optical_path)
-        rays.i = be.where(failed, be.zeros_like(rays.i), rays.i)
+        rays.i = be.where(failed, be.zeros_like(rays.i), rays.i * attenuation)
         rays.is_normalized = True
 
     def _validate_exit_geometry(self, exit_geometry: BaseGeometry) -> None:
@@ -397,6 +410,7 @@ class GRINPropagation(BasePropagationModel):
             event[4],
             event[5],
             event[6],
+            self.step_size * high,
             event_failed,
         )
 
