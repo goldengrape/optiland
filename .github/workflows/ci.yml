@@ -8,7 +8,7 @@ permissions:
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "master", "ci/grin-issue-337" ]
   pull_request:
     branches: [ "master" ]
 
